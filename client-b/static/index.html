@@ -3,20 +3,105 @@
 
 <head>
     <meta charset="utf-8">
-    <title>Серетариат (B)</title>
+    <title>Секретариат (B)</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            margin: 16px;
+        }
+
+        table {
+            border-collapse: collapse;
+            margin: 8px 0;
+        }
+
+        td,
+        th {
+            border: 1px solid #999;
+            padding: 4px 8px;
+        }
+
+        .err {
+            color: red;
+        }
+    </style>
 </head>
 
 <body>
     <h1>Секретариат олимпиады</h1>
-    <button id="refresh">Обновить предпросмотр</button>
-    <pre id="out">нажми «Обновить»</pre>
+
+    <h2>Предпросмотр протокола</h2>
+    <button id="refresh">Обновить</button>
+    <table id="preview"></table>
+    <div id="incomplete"></div>
+
+    <h2>Выставить балл</h2>
+    <input id="pcode" placeholder="код участника (U1)">
+    <input id="rcode" placeholder="код тура (R1)">
+    <input id="val" type="number" placeholder="балл">
+    <button id="setScore">Сохранить балл</button>
+    <div id="scoreMsg" class="err"></div>
+
+    <h2>Протокол</h2>
+    <button id="publish">Опубликовать</button>
+    <button id="latest">Показать последний</button>
+    <pre id="latestOut"></pre>
 
     <script>
-        document.getElementById('refresh').onclick = async () => {
+        async function loadPreview() {
             const res = await fetch('http://localhost:8080/api/protocol/preview', { method: 'POST' });
             const data = await res.json();
-            document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+            renderPreview(data);
+        }
+
+        function renderPreview(data) {
+            const table = document.getElementById('preview');
+            table.innerHTML = '<tr><th>Участник</th><th>Сумма</th><th>Место</th></tr>';
+            for (const row of data.complete) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${row.participant_code}</td><td>${row.total}</td><td>${row.place}</td>`;
+                table.appendChild(tr);
+            }
+            const inc = document.getElementById('incomplete');
+            inc.innerHTML = '';
+            if (data.incomplete.length) {
+                inc.textContent = 'С пропусками: ' + data.incomplete
+                    .map(x => x.participant_code + ' (' + x.missing_rounds.join(',') + ')')
+                    .join('; ');
+            }
+        }
+
+        document.getElementById('refresh').onclick = loadPreview;
+
+        document.getElementById('setScore').onclick = async () => {
+            const body = {
+                participant_code: document.getElementById('pcode').value,
+                round_code: document.getElementById('rcode').value,
+                value: document.getElementById('val').value === '' ? null : Number(document.getElementById('val').value),
+            };
+            const res = await fetch('http://localhost:8080/api/score', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const text = await res.text();
+            document.getElementById('scoreMsg').textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
+            if (res.ok) loadPreview();
         };
+
+        document.getElementById('publish').onclick = async () => {
+            const res = await fetch('http://localhost:8080/api/protocol/publish', { method: 'POST' });
+            const text = await res.text();
+            alert(res.ok ? 'Опубликовано: ' + text : 'Ошибка: ' + text);
+        };
+
+        document.getElementById('latest').onclick = async () => {
+            const res = await fetch('http://localhost:8080/api/protocol/latest');
+            const text = await res.text();
+            document.getElementById('latestOut').textContent = text;
+        };
+
+        loadPreview();
     </script>
 </body>
 
