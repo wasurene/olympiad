@@ -1,30 +1,24 @@
 package main
 
 import (
-	"fmt"
-	"io"
+	"embed"
+	"io/fs"
+	"log"
 	"net/http"
 )
 
-//client-b
+//go:embed static
+var staticFS embed.FS
 
 func main() {
-	url := "http://localhost:8080/api/participant/U1"
-
-	resp, err := http.Get(url)
+	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
-		fmt.Println("ошибка запроса: ", err)
-		return
+		log.Fatal(err)
 	}
 
-	defer resp.Body.Close()
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServer(http.FS(sub)))
 
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		fmt.Println("ошибка чтения: ", err)
-		return
-	}
-
-	fmt.Println("статус: ", resp.StatusCode)
-	fmt.Println("ответ: ", string(data))
+	log.Println("client-b на :3002")
+	log.Fatal(http.ListenAndServe(":3002", mux))
 }

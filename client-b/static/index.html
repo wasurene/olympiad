@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>Серетариат (B)</title>
+</head>
+
+<body>
+    <h1>Секретариат олимпиады</h1>
+    <button id="refresh">Обновить предпросмотр</button>
+    <pre id="out">нажми «Обновить»</pre>
+
+    <script>
+        document.getElementById('refresh').onclick = async () => {
+            const res = await fetch('http://localhost:8080/api/protocol/preview', { method: 'POST' });
+            const data = await res.json();
+            document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+        };
+    </script>
+</body>
+
+</html>
