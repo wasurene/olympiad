@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>Личный кабинет (A)</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            margin: 16px;
+        }
+
+        table {
+            border-collapse: collapse;
+            margin: 8px 0;
+        }
+
+        td,
+        th {
+            border: 1px solid #999;
+            padding: 4px 8px;
+        }
+
+        .err {
+            color: red;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Личный кабинет участника</h1>
+
+    <input id="code" placeholder="код участника (U1)">
+    <button id="load">Загрузить</button>
+
+    <h2>Мои баллы</h2>
+    <table id="scores"></table>
+    <div id="summary"></div>
+
+    <h2>Подать апелляцию</h2>
+    <input id="rcode" placeholder="код тура (R1)">
+    <input id="proposed" type="number" placeholder="предложенный балл">
+    <input id="reason" placeholder="основание">
+    <button id="sendAppeal">Подать</button>
+    <div id="appealMsg" class="err"></div>
+
+    <h2>Мои решения</h2>
+    <table id="appeals"></table>
+
+    <script>
+        const API = 'http://localhost:8080';
+
+        async function loadAll() {
+            const code = document.getElementById('code').value.trim();
+            if (!code) return;
+
+            const res = await fetch(`${API}/api/participant/${code}/scores`);
+            if (!res.ok) {
+                document.getElementById('summary').textContent = 'Ошибка: ' + await res.text();
+                return;
+            }
+            const data = await res.json();
+            renderScores(data);
+
+            const res2 = await fetch(`${API}/api/participant/${code}/appeals`);
+            const appeals = await res2.json();
+            renderAppeals(appeals);
+        }
+
+        function renderScores(data) {
+            const table = document.getElementById('scores');
+            table.innerHTML = '<tr><th>Тур</th><th>Балл</th><th>Редакция</th></tr>';
+            for (const s of data.scores) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${s.round_code}</td><td>${s.value === null ? 'не внесено' : s.value}</td><td>${s.version}</td>`;
+                table.appendChild(tr);
+            }
+            const parts = [`Сумма: ${data.total}`];
+            if (data.place !== null) parts.push(`Место: ${data.place}`);
+            if (data.protocol) parts.push(`Протокол: ${data.protocol.code}`);
+            document.getElementById('summary').textContent = parts.join(' | ');
+        }
+
+        function renderAppeals(appeals) {
+            const table = document.getElementById('appeals');
+            table.innerHTML = '<tr><th>ID</th><th>Тур</th><th>Запрос</th><th>Статус</th><th></th></tr>';
+            for (const a of appeals) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${a.id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.decision}</td>`;
+                if (a.decision === 'pending') {
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Отозвать';
+                    btn.onclick = async () => {
+                        await fetch(`${API}/api/appeal/${a.id}`, { method: 'DELETE' });
+                        loadAll();
+                    };
+                    const td = document.createElement('td');
+                    td.appendChild(btn);
+                    tr.appendChild(td);
+                } else {
+                    tr.innerHTML += '<td></td>';
+                }
+                table.appendChild(tr);
+            }
+        }
+
+        document.getElementById('load').onclick = loadAll;
+
+        document.getElementById('sendAppeal').onclick = async () => {
+            const code = document.getElementById('code').value.trim();
+            const body = {
+                participant_code: code,
+                round_code: document.getElementById('rcode').value.trim(),
+                proposed_value: Number(document.getElementById('proposed').value),
+                reason: document.getElementById('reason').value.trim(),
+            };
+            const res = await fetch(`${API}/api/appeal`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+            });
+            const text = await res.text();
+            document.getElementById('appealMsg').textContent = res.ok ? 'Создано: ' + text : 'Ошибка: ' + text;
+            if (res.ok) loadAll();
+        };
+    </script>
+</body>
+
+</html>

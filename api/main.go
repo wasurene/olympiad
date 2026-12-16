@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"olympiad/internal/storage"
+	"strconv"
 )
 
 type CreateParticipant struct {
@@ -49,6 +50,10 @@ func main() {
 	mux.HandleFunc("POST /api/protocol/preview", previewProtocolHandler(db))
 	mux.HandleFunc("POST /api/protocol/publish", publishProtocolHandler(db))
 	mux.HandleFunc("GET /api/protocol/latest", latestProtocolHandler(db))
+	mux.HandleFunc("GET /api/participant/{code}/scores", getParticipantScoresHandler(db))
+	mux.HandleFunc("POST /api/appeal", createAppealHandler(db))
+	mux.HandleFunc("GET /api/participant/{code}/appeals", listParticipantAppealsHandler(db))
+	mux.HandleFunc("DELETE /api/appeal/{id}", deleteAppealHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -251,4 +256,166 @@ func corsMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+type CreateAppealRequest struct {
+	ParticipantCode string `json:"participant_code"`
+	RoundCode       string `json:"round_code"`
+	ProposedValue   int    `json:"proposed_value"`
+	Reason          string `json:"reason"`
+}
+
+func getParticipantScoresHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code := r.PathValue("code")
+
+		p, err := storage.GetParticipantByCode(db, code)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "участник не найден", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		rounds, err := storage.ListRounds(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		scores := []map[string]any{}
+		total := 0
+		allHave := true
+
+		for _, rd := range rounds {
+			val, ver, err := storage.GetCurrentScore(db, p.ID, rd.ID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			var v any
+			if val != nil {
+				v = *val
+				total += *val
+			} else {
+				allHave = false
+			}
+			scores = append(scores, map[string]any{
+				"round_code": rd.Code,
+				"value":      v,
+				"version":    ver,
+			})
+		}
+
+		var place any
+		var protocol any
+		if !allHave {
+			place = nil
+		} else {
+			proto, err := storage.GetLatestProtocol(db)
+			if err == nil {
+				protocol = proto
+				for _, res := range proto.Results {
+					if res.ParticipantCode == code {
+						place = res.Place
+						total = res.Total
+						break
+					}
+				}
+			} else {
+				preview, err := storage.PreviewProtocol(db)
+				if err == nil {
+					for _, row := range preview.Complete {
+						if row.ParticipantCode == code {
+							place = row.Place
+							total = row.Total
+							break
+						}
+					}
+				}
+			}
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"participant": p,
+			"scores":      scores,
+			"total":       total,
+			"place":       place,
+			"protocol":    protocol,
+		})
+	}
+}
+
+func createAppealHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req CreateAppealRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		p, err := storage.GetParticipantByCode(db, req.ParticipantCode)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "участник не найден", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		rd, err := storage.GetRoundByCode(db, req.RoundCode)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "тур не найден", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		id, err := storage.CreateAppeal(db, p.ID, rd.ID, req.ProposedValue, req.Reason)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"appeal_id": id, "decision": "pending"})
+	}
+}
+
+func listParticipantAppealsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code := r.PathValue("code")
+		appeals, err := storage.ListAppealsByParticipant(db, code)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(appeals)
+	}
+}
+
+func deleteAppealHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		if err := storage.DeleteAppeal(db, id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
