@@ -22,6 +22,7 @@ func main() {
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		fmt.Println("ошибка чтения: ", err)
+		return
 	}
 
 	fmt.Println("статус: ", resp.StatusCode)
