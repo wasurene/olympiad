@@ -31,3 +31,27 @@ func GetParticipantByCode(db *sql.DB, code string) (Participant, error) {
 
 	return p, nil
 }
+
+func ListParticipant(db *sql.DB) ([]Participant, error) {
+	rows, err := db.Query(
+		`SELECT id, code, order_num, active FROM participant WHERE active = 1 ORDER BY order_num`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []Participant
+	for rows.Next() {
+		var p Participant
+		if err := rows.Scan(&p.ID, &p.Code, &p.OrderNum, &p.Active); err != nil {
+			return nil, err
+		}
+		result = append(result, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}

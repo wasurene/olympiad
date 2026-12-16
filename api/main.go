@@ -46,6 +46,9 @@ func main() {
 	mux.HandleFunc("GET /api/round/{code}", getRoundHandler(db))
 	mux.HandleFunc("GET /api/round", listRoundsHandler(db))
 	mux.HandleFunc("POST /api/score", createScoreHandler(db))
+	mux.HandleFunc("POST /api/protocol/preview", previewProtocolHandler(db))
+	mux.HandleFunc("POST /api/protocol/publish", publishProtocolHandler(db))
+	mux.HandleFunc("GET /api/protocol/latest", latestProtocolHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", mux); err != nil {
@@ -192,5 +195,46 @@ func createScoreHandler(db *sql.DB) http.HandlerFunc {
 			"round_id":       round.ID,
 			"value":          req.Value,
 		})
+	}
+}
+
+func previewProtocolHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		preview, err := storage.PreviewProtocol(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(preview)
+	}
+}
+
+func publishProtocolHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		protocolID, err := storage.PublishProtocol(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"protocol_id": protocolID})
+	}
+}
+
+func latestProtocolHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		protocol, err := storage.GetLatestProtocol(db)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "протокол еще не опубликован", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(protocol)
 	}
 }
