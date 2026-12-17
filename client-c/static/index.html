@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>Жюри (C)</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            margin: 16px;
+        }
+
+        table {
+            border-collapse: collapse;
+            margin: 8px 0;
+        }
+
+        td,
+        th {
+            border: 1px solid #999;
+            padding: 4px 8px;
+        }
+
+        .err {
+            color: red;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Отбор в финал (жюри)</h1>
+
+    <button id="refresh">Обновить</button>
+    <h2>Апелляции</h2>
+    <table id="appeals"></table>
+    <div id="msg" class="err"></div>
+
+    <script>
+        const API = 'http://localhost:8080';
+
+        async function loadAppeals() {
+            const res = await fetch(`${API}/api/appeals`);
+            const appeals = await res.json();
+            renderAppeals(appeals);
+        }
+
+        function renderAppeals(appeals) {
+            const table = document.getElementById('appeals');
+            table.innerHTML = '<tr><th>ID</th><th>Тур</th><th>Запрос</th><th>Основание</th><th>Статус</th><th></th></tr>';
+            for (const a of appeals) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${a.id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.justification}</td><td>${a.decision}</td>`;
+                if (a.decision === 'pending') {
+                    const td = document.createElement('td');
+                    const btnA = document.createElement('button');
+                    btnA.textContent = 'Принять';
+                    btnA.onclick = () => decide(a.id, 'accepted');
+                    const btnR = document.createElement('button');
+                    btnR.textContent = 'Отклонить';
+                    btnR.onclick = () => decide(a.id, 'rejected');
+                    td.appendChild(btnA);
+                    td.appendChild(btnR);
+                    tr.appendChild(td);
+                } else {
+                    tr.innerHTML += '<td></td>';
+                }
+                table.appendChild(tr);
+            }
+        }
+
+        async function decide(id, decision) {
+            const res = await fetch(`${API}/api/appeal/${id}/decision`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ decision }),
+            });
+            const text = await res.text();
+            document.getElementById('msg').textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
+            if (res.ok) loadAppeals();
+        }
+
+        document.getElementById('refresh').onclick = loadAppeals;
+        loadAppeals();
+    </script>
+</body>
+
+</html>

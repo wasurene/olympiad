@@ -28,6 +28,17 @@ type SetScoreRequest struct {
 	Value           *int   `json:"value"`
 }
 
+type CreateAppealRequest struct {
+	ParticipantCode string `json:"participant_code"`
+	RoundCode       string `json:"round_code"`
+	ProposedValue   int    `json:"proposed_value"`
+	Reason          string `json:"reason"`
+}
+
+type AppealDecisionRequest struct {
+	Decision string `json:"decision"`
+}
+
 func main() {
 	db, err := storage.Open("olympiad.db")
 	if err != nil {
@@ -54,6 +65,8 @@ func main() {
 	mux.HandleFunc("POST /api/appeal", createAppealHandler(db))
 	mux.HandleFunc("GET /api/participant/{code}/appeals", listParticipantAppealsHandler(db))
 	mux.HandleFunc("DELETE /api/appeal/{id}", deleteAppealHandler(db))
+	mux.HandleFunc("GET /api/appeals", listAllAppealsHandler(db))
+	mux.HandleFunc("POST /api/appeal/{id}/decision", setAppealsDecisionHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -258,13 +271,6 @@ func corsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-type CreateAppealRequest struct {
-	ParticipantCode string `json:"participant_code"`
-	RoundCode       string `json:"round_code"`
-	ProposedValue   int    `json:"proposed_value"`
-	Reason          string `json:"reason"`
-}
-
 func getParticipantScoresHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		code := r.PathValue("code")
@@ -417,5 +423,45 @@ func deleteAppealHandler(db *sql.DB) http.HandlerFunc {
 		}
 
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func listAllAppealsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		appeals, err := storage.ListAllAppeals(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(appeals)
+	}
+}
+
+func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		var req AppealDecisionRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		if err := storage.SetAppealDecision(db, id, req.Decision); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"appeal_id": id,
+			"decision":  req.Decision,
+		})
 	}
 }

@@ -82,6 +82,9 @@ func ListAppealsByParticipant(db *sql.DB, participantCode string) ([]Appeal, err
 		}
 		result = append(result, a)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	return result, nil
 }
@@ -96,7 +99,65 @@ func DeleteAppeal(db *sql.DB, appealID int) error {
 		return err
 	}
 	if n == 0 {
-		return errors.New("нельзя отозвать: аппеляция не найдена или уже рассмотрена")
+		return errors.New("нельзя отозвать: апелляция не найдена или уже рассмотрена")
+	}
+
+	return nil
+}
+
+func ListAllAppeals(db *sql.DB) ([]Appeal, error) {
+	rows, err := db.Query(
+		`SELECT a.id, a.score_id, r.code, a.request, a.justification,
+		       a.decision, a.created_at, COALESCE(a.decided_at, '')
+		FROM appeal a
+		JOIN score s ON s.id = a.score_id
+		JOIN round r ON r.id = s.round_id
+		ORDER BY a.id DESC`,
+	)
+
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var result []Appeal
+	for rows.Next() {
+		var a Appeal
+		if err := rows.Scan(&a.ID, &a.ScoreID, &a.RoundCode, &a.Request, &a.Justification, &a.Decision, &a.CreatedAt, &a.DecidedAt); err != nil {
+			return nil, err
+		}
+
+		result = append(result, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
+func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
+	if decision != "accepted" && decision != "rejected" {
+		return errors.New("недопустимое решение")
+	}
+
+	res, err := db.Exec(
+		`UPDATE appeal SET decision = ?, decided_at = datetime('now')
+		 WHERE id = ? AND decision = 'pending'`,
+		decision, appealID,
+	)
+	if err != nil {
+		return err
+	}
+
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if n == 0 {
+		return errors.New("апелляция не найдена или уже рассмотрена")
 	}
 
 	return nil
