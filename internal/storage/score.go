@@ -3,11 +3,18 @@ package storage
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 )
 
 func SetScore(db *sql.DB, participantID, roundID int, value *int) (int64, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
 	var currentVersion int
-	err := db.QueryRow(
+	err = tx.QueryRow(
 		`SELECT COALESCE(MAX(version), 0) FROM score WHERE participant_id = ? AND round_id = ?`,
 		participantID, roundID,
 	).Scan(&currentVersion)
@@ -15,16 +22,38 @@ func SetScore(db *sql.DB, participantID, roundID int, value *int) (int64, error)
 		return 0, err
 	}
 
-	res, err := db.Exec(
+	res, err := tx.Exec(
 		`INSERT INTO score (participant_id, round_id, value, version) VALUES (?, ?, ?, ?)`,
 		participantID, roundID, value, currentVersion+1,
 	)
-
 	if err != nil {
 		return 0, err
 	}
 
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+
+	old := "нет"
+	if currentVersion > 0 {
+		old = fmt.Sprintf("версия %d", currentVersion)
+	}
+
+	valStr := "не внесено"
+	if value != nil {
+		valStr = fmt.Sprintf("%d", *value)
+	}
+
+	if err := AddHistory(tx, "секретарь", "score", int(id), old, fmt.Sprintf("версия %d, балл %s", currentVersion+1, valStr)); err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+
+	return id, nil
 }
 
 func GetCurrentScore(db *sql.DB, participantID, roundID int) (*int, int, error) {

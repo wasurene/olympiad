@@ -142,7 +142,13 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
 		return errors.New("недопустимое решение")
 	}
 
-	res, err := db.Exec(
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(
 		`UPDATE appeal SET decision = ?, decided_at = datetime('now')
 		 WHERE id = ? AND decision = 'pending'`,
 		decision, appealID,
@@ -155,10 +161,13 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
 	if err != nil {
 		return err
 	}
-
 	if n == 0 {
 		return errors.New("апелляция не найдена или уже рассмотрена")
 	}
 
-	return nil
+	if err := AddHistory(tx, "член жюри", "appeal", appealID, "pending", decision); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }

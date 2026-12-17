@@ -67,6 +67,7 @@ func main() {
 	mux.HandleFunc("DELETE /api/appeal/{id}", deleteAppealHandler(db))
 	mux.HandleFunc("GET /api/appeals", listAllAppealsHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/decision", setAppealsDecisionHandler(db))
+	mux.HandleFunc("GET /api/history", listHistoryHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -461,5 +462,18 @@ func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 			"appeal_id": id,
 			"decision":  req.Decision,
 		})
+	}
+}
+
+func listHistoryHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		history, err := storage.ListHistory(db, 100)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(history)
 	}
 }

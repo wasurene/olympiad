@@ -23,6 +23,20 @@ type ProtocolPreview struct {
 	Incomplete []IncompleteRow `json:"incomplete"`
 }
 
+type ResultRow struct {
+	ParticipantCode string `json:"participant_code"`
+	Total           int    `json:"total"`
+	Place           int    `json:"place"`
+}
+
+type ProtocolView struct {
+	ID          int         `json:"id"`
+	Code        string      `json:"code"`
+	PublishedAt string      `json:"published_at"`
+	State       string      `json:"state"`
+	Results     []ResultRow `json:"results"`
+}
+
 func PreviewProtocol(db *sql.DB) (ProtocolPreview, error) {
 	participant, err := ListParticipant(db)
 	if err != nil {
@@ -137,25 +151,15 @@ func PublishProtocol(db *sql.DB) (int64, error) {
 		}
 	}
 
+	if err := AddHistory(tx, "секретарь", "protocol", int(protocolID), "черновик", fmt.Sprintf("опубликован, результатов: %d", len(preview.Complete))); err != nil {
+		return 0, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 
 	return protocolID, nil
-}
-
-type ResultRow struct {
-	ParticipantCode string `json:"participant_code"`
-	Total           int    `json:"total"`
-	Place           int    `json:"place"`
-}
-
-type ProtocolView struct {
-	ID          int         `json:"id"`
-	Code        string      `json:"code"`
-	PublishedAt string      `json:"published_at"`
-	State       string      `json:"state"`
-	Results     []ResultRow `json:"results"`
 }
 
 func GetProtocol(db *sql.DB, protocolID int) (ProtocolView, error) {
