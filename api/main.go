@@ -39,6 +39,16 @@ type AppealDecisionRequest struct {
 	Decision string `json:"decision"`
 }
 
+type AppealReviewRequest struct {
+	Action string `json:"action"`
+	Reason string `json:"reason"`
+}
+
+type AppealReviseRequest struct {
+	ProposedValue int    `json:"proposed_value"`
+	Reason        string `json:"reason"`
+}
+
 func main() {
 	db, err := storage.Open("olympiad.db")
 	if err != nil {
@@ -68,6 +78,11 @@ func main() {
 	mux.HandleFunc("GET /api/appeals", listAllAppealsHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/decision", setAppealsDecisionHandler(db))
 	mux.HandleFunc("GET /api/history", listHistoryHandler(db))
+	mux.HandleFunc("GET /api/participant/{code}/breakdown", breakdownHandler(db))
+	mux.HandleFunc("GET /api/missing-matrix", missingMatrixHandler(db))
+	mux.HandleFunc("POST /api/appeal/{id}/review", reviewAppealHandler(db))
+	mux.HandleFunc("POST /api/appeal/{id}/revise", reviseAppealHandler(db))
+	mux.HandleFunc("POST /api/appeal/{id}/confirm", confirmAppealHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -475,5 +490,111 @@ func listHistoryHandler(db *sql.DB) http.HandlerFunc {
 
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(history)
+	}
+}
+
+func breakdownHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code := r.PathValue("code")
+		b, err := storage.GetBreakdown(db, code)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, "участник не найден", http.StatusNotFound)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(b)
+	}
+}
+
+func missingMatrixHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cells, err := storage.MissingMatrix(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(cells)
+	}
+}
+
+func reviewAppealHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		var req AppealReviewRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		if err := storage.ReviewAppeal(db, id, req.Action, req.Reason); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"appeal_id": id,
+			"action":    req.Action,
+		})
+	}
+}
+
+func reviseAppealHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		var req AppealReviseRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		if err := storage.ReviseAppeal(db, id, req.ProposedValue, req.Reason); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"appeal_id": id,
+			"revised":   true,
+		})
+	}
+}
+
+func confirmAppealHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		if err := storage.ConfirmAppeal(db, id); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"appeal_id": id,
+			"confirmed": true,
+		})
 	}
 }

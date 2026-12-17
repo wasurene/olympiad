@@ -24,6 +24,20 @@
         .err {
             color: red;
         }
+
+        .ok {
+            color: green;
+        }
+
+        h2 {
+            margin-top: 24px;
+        }
+
+        pre {
+            background: #f5f5f5;
+            padding: 8px;
+            border: 1px solid #ccc;
+        }
     </style>
 </head>
 
@@ -33,27 +47,43 @@
     <h2>Предпросмотр протокола</h2>
     <button id="refresh">Обновить</button>
     <table id="preview"></table>
-    <div id="incomplete"></div>
+    <div id="incomplete" class="err"></div>
+
+    <h2>Разбор участника</h2>
+    <input id="b2code" placeholder="код участника (U1)">
+    <button id="b2load">Разобрать</button>
+    <div id="b2out"></div>
+
+    <h2>Матрица пропусков</h2>
+    <button id="matrixBtn">Показать пропуски</button>
+    <table id="matrix"></table>
 
     <h2>Выставить балл</h2>
     <input id="pcode" placeholder="код участника (U1)">
     <input id="rcode" placeholder="код тура (R1)">
     <input id="val" type="number" placeholder="балл">
     <button id="setScore">Сохранить балл</button>
-    <div id="scoreMsg" class="err"></div>
+    <div id="scoreMsg"></div>
 
     <h2>Протокол</h2>
     <button id="publish">Опубликовать</button>
     <button id="latest">Показать последний</button>
     <pre id="latestOut"></pre>
+
+    <h2>Апелляции</h2>
+    <button id="appealsBtn">Обновить апелляции</button>
+    <table id="appeals"></table>
+    <div id="appealMsg"></div>
+
     <h2>История операций</h2>
     <button id="historyBtn">Показать историю</button>
     <table id="history"></table>
 
     <script>
         const API = 'http://localhost:8080';
+
         async function loadPreview() {
-            const res = await fetch('http://localhost:8080/api/protocol/preview', { method: 'POST' });
+            const res = await fetch(`${API}/api/protocol/preview`, { method: 'POST' });
             const data = await res.json();
             renderPreview(data);
         }
@@ -67,7 +97,7 @@
                 table.appendChild(tr);
             }
             const inc = document.getElementById('incomplete');
-            inc.innerHTML = '';
+            inc.textContent = '';
             if (data.incomplete.length) {
                 inc.textContent = 'С пропусками: ' + data.incomplete
                     .map(x => x.participant_code + ' (' + x.missing_rounds.join(',') + ')')
@@ -77,33 +107,130 @@
 
         document.getElementById('refresh').onclick = loadPreview;
 
+        document.getElementById('b2load').onclick = async () => {
+            const code = document.getElementById('b2code').value.trim();
+            if (!code) return;
+            const res = await fetch(`${API}/api/participant/${code}/breakdown`);
+            const out = document.getElementById('b2out');
+            if (!res.ok) {
+                out.innerHTML = `<div class="err">Ошибка: ${await res.text()}</div>`;
+                return;
+            }
+            const b = await res.json();
+            let html = '<table><tr><th>Тур</th><th>Балл</th><th>Редакция</th></tr>';
+            for (const s of b.scores) {
+                html += `<tr><td>${s.round_code}</td><td>${s.value === null ? 'не внесено' : s.value}</td><td>${s.version}</td></tr>`;
+            }
+            html += '</table>';
+            html += `<div>Сумма: <b>${b.total}</b></div>`;
+            html += `<div>Текущее место: <b>${b.current_place ?? '—'}</b> (протокол: ${b.current_protocol || 'предпросмотр'})</div>`;
+            html += `<div>Предыдущее место: <b>${b.previous_place ?? '—'}</b> (протокол: ${b.previous_protocol || 'нет'})</div>`;
+            out.innerHTML = html;
+        };
+
+        document.getElementById('matrixBtn').onclick = async () => {
+            const res = await fetch(`${API}/api/missing-matrix`);
+            const cells = await res.json();
+            const table = document.getElementById('matrix');
+            table.innerHTML = '<tr><th>Участник</th><th>Тур</th></tr>';
+            if (cells.length === 0) {
+                table.innerHTML += '<tr><td colspan="2">Пропусков нет</td></tr>';
+                return;
+            }
+            for (const c of cells) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${c.participant_code}</td><td>${c.round_code}</td>`;
+                table.appendChild(tr);
+            }
+        };
+
         document.getElementById('setScore').onclick = async () => {
             const body = {
-                participant_code: document.getElementById('pcode').value,
-                round_code: document.getElementById('rcode').value,
+                participant_code: document.getElementById('pcode').value.trim(),
+                round_code: document.getElementById('rcode').value.trim(),
                 value: document.getElementById('val').value === '' ? null : Number(document.getElementById('val').value),
             };
-            const res = await fetch('http://localhost:8080/api/score', {
+            const res = await fetch(`${API}/api/score`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify(body),
             });
             const text = await res.text();
-            document.getElementById('scoreMsg').textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
+            const msg = document.getElementById('scoreMsg');
+            msg.className = res.ok ? 'ok' : 'err';
+            msg.textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
             if (res.ok) loadPreview();
         };
 
         document.getElementById('publish').onclick = async () => {
-            const res = await fetch('http://localhost:8080/api/protocol/publish', { method: 'POST' });
+            const res = await fetch(`${API}/api/protocol/publish`, { method: 'POST' });
             const text = await res.text();
             alert(res.ok ? 'Опубликовано: ' + text : 'Ошибка: ' + text);
         };
 
         document.getElementById('latest').onclick = async () => {
-            const res = await fetch('http://localhost:8080/api/protocol/latest');
+            const res = await fetch(`${API}/api/protocol/latest`);
             const text = await res.text();
             document.getElementById('latestOut').textContent = text;
         };
+
+        async function loadAppeals() {
+            const res = await fetch(`${API}/api/appeals`);
+            const rows = await res.json();
+            const table = document.getElementById('appeals');
+            table.innerHTML = '<tr><th>ID</th><th>Дело</th><th>Тур</th><th>Запрос</th><th>Причина возврата</th><th>Версия</th><th>Статус</th><th>Решение</th><th></th></tr>';
+            for (const a of rows) {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.return_reason || ''}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
+                const td = document.createElement('td');
+
+                if (a.workflow_status === 'new') {
+                    const btnReturn = document.createElement('button');
+                    btnReturn.textContent = 'Вернуть';
+                    btnReturn.onclick = async () => {
+                        const reason = prompt('Причина возврата:');
+                        if (!reason) return;
+                        const r = await fetch(`${API}/api/appeal/${a.id}/review`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'return', reason }),
+                        });
+                        const t = await r.text();
+                        document.getElementById('appealMsg').textContent = r.ok ? 'Возвращено: ' + t : 'Ошибка: ' + t;
+                        if (r.ok) loadAppeals();
+                    };
+                    const btnPass = document.createElement('button');
+                    btnPass.textContent = 'Передать в C';
+                    btnPass.onclick = async () => {
+                        const r = await fetch(`${API}/api/appeal/${a.id}/review`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ action: 'pass' }),
+                        });
+                        const t = await r.text();
+                        document.getElementById('appealMsg').textContent = r.ok ? 'Передано: ' + t : 'Ошибка: ' + t;
+                        if (r.ok) loadAppeals();
+                    };
+                    td.appendChild(btnReturn);
+                    td.appendChild(btnPass);
+                } else if (a.workflow_status === 'decided') {
+                    const btnConfirm = document.createElement('button');
+                    btnConfirm.textContent = 'Подтвердить';
+                    btnConfirm.onclick = async () => {
+                        const r = await fetch(`${API}/api/appeal/${a.id}/confirm`, { method: 'POST' });
+                        const t = await r.text();
+                        document.getElementById('appealMsg').textContent = r.ok ? 'Подтверждено: ' + t : 'Ошибка: ' + t;
+                        if (r.ok) loadAppeals();
+                    };
+                    td.appendChild(btnConfirm);
+                }
+
+                tr.appendChild(td);
+                table.appendChild(tr);
+            }
+        }
+
+        document.getElementById('appealsBtn').onclick = loadAppeals;
 
         document.getElementById('historyBtn').onclick = async () => {
             const res = await fetch(`${API}/api/history`);
@@ -118,6 +245,7 @@
         };
 
         loadPreview();
+        loadAppeals();
     </script>
 </body>
 

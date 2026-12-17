@@ -37,6 +37,11 @@ type ProtocolView struct {
 	Results     []ResultRow `json:"results"`
 }
 
+type MissingCell struct {
+	ParticipantCode string `json:"participant_code"`
+	RoundCode       string `json:"round_code"`
+}
+
 func PreviewProtocol(db *sql.DB) (ProtocolPreview, error) {
 	participant, err := ListParticipant(db)
 	if err != nil {
@@ -212,4 +217,50 @@ func GetLatestProtocol(db *sql.DB) (ProtocolView, error) {
 	}
 
 	return GetProtocol(db, id)
+}
+
+func GetPreviousProtocol(db *sql.DB) (ProtocolView, error) {
+	var id int
+	err := db.QueryRow(
+		`SELECT id FROM protocol WHERE state = 'published' ORDER BY id DESC LIMIT 1 OFFSET 1`,
+	).Scan(&id)
+	if err != nil {
+		return ProtocolView{}, err
+	}
+
+	return GetProtocol(db, id)
+}
+
+func MissingMatrix(db *sql.DB) ([]MissingCell, error) {
+	participants, err := ListParticipant(db)
+	if err != nil {
+		return nil, err
+	}
+
+	rounds, err := ListRounds(db)
+	if err != nil {
+		return nil, err
+	}
+
+	var cells []MissingCell
+	for _, p := range participants {
+		for _, r := range rounds {
+			val, _, err := GetCurrentScore(db, p.ID, r.ID)
+			if err != nil {
+				return nil, err
+			}
+			if val == nil {
+				cells = append(cells, MissingCell{
+					ParticipantCode: p.Code,
+					RoundCode:       r.Code,
+				})
+			}
+		}
+	}
+
+	if cells == nil {
+		cells = []MissingCell{}
+	}
+
+	return cells, nil
 }

@@ -3,6 +3,9 @@ package storage
 import (
 	"database/sql"
 	"embed"
+	"fmt"
+	"sort"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -24,12 +27,68 @@ func Open(path string) (*sql.DB, error) {
 }
 
 func Migrate(db *sql.DB) error {
-	data, err := migrationsFS.ReadFile("migrations/001_init.sql")
+	_, err := db.Exec(
+		`CREATE TABLE IF NOT EXISTS schema_migrations (
+		version TEXT PRIMARY KEY,
+		applied_at TEXT NOT NULL DEFAULT (datetime('now')))`,
+	)
 	if err != nil {
 		return err
 	}
-	if _, err := db.Exec(string(data)); err != nil {
+
+	entries, err := migrationsFS.ReadDir("migrations")
+	if err != nil {
 		return err
 	}
+
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".sql") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		var count int
+		if err := db.QueryRow(
+			`SELECT COUNT(*) FROM schema_migrations WHERE version = ?`,
+			name,
+		).Scan(&count); err != nil {
+			return err
+		}
+
+		if count > 0 {
+			continue
+		}
+
+		data, err := migrationsFS.ReadFile("migrations/" + name)
+		if err != nil {
+			return err
+		}
+
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(string(data)); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("миграция %s: %w", name, err)
+		}
+
+		if _, err := tx.Exec(
+			`INSERT INTO schema_migrations (version) VALUES (?)`,
+			name,
+		); err != nil {
+			tx.Rollback()
+			return err
+		}
+
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }

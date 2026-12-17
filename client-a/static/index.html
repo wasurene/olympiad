@@ -24,6 +24,10 @@
         .err {
             color: red;
         }
+
+        .ok {
+            color: green;
+        }
     </style>
 </head>
 
@@ -42,7 +46,7 @@
     <input id="proposed" type="number" placeholder="предложенный балл">
     <input id="reason" placeholder="основание">
     <button id="sendAppeal">Подать</button>
-    <div id="appealMsg" class="err"></div>
+    <div id="appealMsg"></div>
 
     <h2>Мои решения</h2>
     <table id="appeals"></table>
@@ -83,23 +87,43 @@
 
         function renderAppeals(appeals) {
             const table = document.getElementById('appeals');
-            table.innerHTML = '<tr><th>ID</th><th>Тур</th><th>Запрос</th><th>Статус</th><th></th></tr>';
+            table.innerHTML = '<tr><th>ID</th><th>Дело</th><th>Тур</th><th>Запрос</th><th>Причина возврата</th><th>Версия</th><th>Статус</th><th>Решение</th><th></th></tr>';
             for (const a of appeals) {
                 const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${a.id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.decision}</td>`;
-                if (a.decision === 'pending') {
-                    const btn = document.createElement('button');
-                    btn.textContent = 'Отозвать';
-                    btn.onclick = async () => {
+                tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.return_reason || ''}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
+                const td = document.createElement('td');
+
+                if (a.workflow_status === 'returned') {
+                    const btnFix = document.createElement('button');
+                    btnFix.textContent = 'Исправить';
+                    btnFix.onclick = async () => {
+                        const val = prompt('Новый предложенный балл:');
+                        if (val === null) return;
+                        const reason = prompt('Новое основание:');
+                        if (reason === null) return;
+                        const r = await fetch(`${API}/api/appeal/${a.id}/revise`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ proposed_value: Number(val), reason }),
+                        });
+                        const t = await r.text();
+                        document.getElementById('appealMsg').textContent = r.ok ? 'Исправлено: ' + t : 'Ошибка: ' + t;
+                        if (r.ok) loadAll();
+                    };
+                    td.appendChild(btnFix);
+                }
+
+                if (a.workflow_status === 'new' || a.workflow_status === 'returned') {
+                    const btnDel = document.createElement('button');
+                    btnDel.textContent = 'Отозвать';
+                    btnDel.onclick = async () => {
                         await fetch(`${API}/api/appeal/${a.id}`, { method: 'DELETE' });
                         loadAll();
                     };
-                    const td = document.createElement('td');
-                    td.appendChild(btn);
-                    tr.appendChild(td);
-                } else {
-                    tr.innerHTML += '<td></td>';
+                    td.appendChild(btnDel);
                 }
+
+                tr.appendChild(td);
                 table.appendChild(tr);
             }
         }
@@ -120,7 +144,9 @@
                 body: JSON.stringify(body),
             });
             const text = await res.text();
-            document.getElementById('appealMsg').textContent = res.ok ? 'Создано: ' + text : 'Ошибка: ' + text;
+            const msg = document.getElementById('appealMsg');
+            msg.className = res.ok ? 'ok' : 'err';
+            msg.textContent = res.ok ? 'Создано: ' + text : 'Ошибка: ' + text;
             if (res.ok) loadAll();
         };
     </script>
