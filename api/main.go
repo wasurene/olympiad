@@ -326,7 +326,6 @@ func getParticipantScoresHandler(db *sql.DB) http.HandlerFunc {
 				for _, res := range proto.Results {
 					if res.ParticipantCode == code {
 						place = res.Place
-						total = res.Total
 						break
 					}
 				}
@@ -336,7 +335,6 @@ func getParticipantScoresHandler(db *sql.DB) http.HandlerFunc {
 					for _, row := range preview.Complete {
 						if row.ParticipantCode == code {
 							place = row.Place
-							total = row.Total
 							break
 						}
 					}
