@@ -83,6 +83,7 @@ func main() {
 	mux.HandleFunc("POST /api/appeal/{id}/review", reviewAppealHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/revise", reviseAppealHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/confirm", confirmAppealHandler(db))
+	mux.HandleFunc("GET /api/appeal/{id}/revisions", getAppealRevisionsHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -575,6 +576,25 @@ func reviseAppealHandler(db *sql.DB) http.HandlerFunc {
 			"appeal_id": id,
 			"revised":   true,
 		})
+	}
+}
+
+func getAppealRevisionsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		revisions, err := storage.ListAppealRevision(db, id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(revisions)
 	}
 }
 

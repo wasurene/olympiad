@@ -21,6 +21,43 @@ type Appeal struct {
 	DecidedAt      string `json:"decided_at"`
 }
 
+type AppealRevision struct {
+	Version       int    `json:"version"`
+	Request       string `json:"request"`
+	Justification string `json:"justification"`
+	ReturnReason  string `json:"return_reason"`
+	SavedAt       string `json:"saved_at"`
+}
+
+func ListAppealRevision(db *sql.DB, appealID int) ([]AppealRevision, error) {
+	rows, err := db.Query(
+		`SELECT version, request, COALESCE(justification,''), COALESCE(return_reason,''), saved_at
+		 FROM appeal_revision
+		 WHERE appeal_id = ?
+		 ORDER BY version`,
+		appealID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := []AppealRevision{}
+	for rows.Next() {
+		var r AppealRevision
+		if err := rows.Scan(&r.Version, &r.Request, &r.Justification, &r.ReturnReason, &r.SavedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, r)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return result, nil
+}
+
 const appealSelect = `
 	SELECT a.id, COALESCE(a.case_id,''), a.score_id, r.code, a.request, COALESCE(a.justification,''),
 	       a.decision, a.workflow_status, COALESCE(a.return_reason,''), a.version,
@@ -94,7 +131,7 @@ func ListAppealsByParticipant(db *sql.DB, participantCode string) ([]Appeal, err
 	}
 	defer rows.Close()
 
-	var result []Appeal
+	result := []Appeal{}
 	for rows.Next() {
 		a, err := scanAppeal(rows)
 		if err != nil {
@@ -115,7 +152,7 @@ func ListAllAppeals(db *sql.DB) ([]Appeal, error) {
 	}
 	defer rows.Close()
 
-	var result []Appeal
+	result := []Appeal{}
 	for rows.Next() {
 		a, err := scanAppeal(rows)
 		if err != nil {
@@ -190,32 +227,47 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string) er
 
 	var version int
 	var status string
-	err = tx.QueryRow(`SELECT version, workflow_status FROM appeal WHERE id = ?`, appealID).Scan(&version, &status)
+	var oldRequest, oldJustification, oldReturnReason string
+	err = tx.QueryRow(
+		`SELECT version, workflow_status, request, COALESCE(justification,''), COALESCE(return_reason,'')
+		 FROM appeal WHERE id = ?`, appealID,
+	).Scan(&version, &status, &oldRequest, &oldJustification, &oldReturnReason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("апелляция не найдена")
 	}
 	if err != nil {
 		return err
 	}
+
 	if status != "returned" {
-		return errors.New("исправить можно только возвращённую апелляцию")
+		return errors.New("исправить можно только возвращенную апелляцию")
+	}
+
+	if _, err := tx.Exec(
+		`INSERT INTO appeal_revision (appeal_id, version, request, justification, return_reason)
+		 VALUES (?, ?, ?, ?, ?)`,
+		appealID, version, oldRequest, oldJustification, oldReturnReason,
+	); err != nil {
+		return err
 	}
 
 	newVersion := version + 1
 	request := fmt.Sprintf("предложенный балл: %d", proposedValue)
 	_, err = tx.Exec(
 		`UPDATE appeal SET request = ?, justification = ?, version = ?,
-		     workflow_status = 'new', return_reason = NULL
+		     workflow_status = 'new'
 		 WHERE id = ?`,
 		request, reason, newVersion, appealID,
 	)
 	if err != nil {
 		return err
 	}
+
 	if err := AddHistory(tx, "участник", "appeal", appealID,
 		fmt.Sprintf("версия %d", version), fmt.Sprintf("исправлена, версия %d", newVersion)); err != nil {
 		return err
 	}
+
 	return tx.Commit()
 }
 

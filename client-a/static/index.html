@@ -50,6 +50,7 @@
 
     <h2>Мои решения</h2>
     <table id="appeals"></table>
+    <div id="appealVersions"></div>
 
     <script>
         const API = 'http://localhost:8080';
@@ -57,6 +58,8 @@
         async function loadAll() {
             const code = document.getElementById('code').value.trim();
             if (!code) return;
+
+            document.getElementById('appealVersions').textContent = '';
 
             const res = await fetch(`${API}/api/participant/${code}/scores`);
             if (!res.ok) {
@@ -93,6 +96,11 @@
                 tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.return_reason || ''}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
                 const td = document.createElement('td');
 
+                const btnRevs = document.createElement('button');
+                btnRevs.textContent = 'Версии';
+                btnRevs.onclick = () => loadRevisions(a.id);
+                td.appendChild(btnRevs);
+
                 if (a.workflow_status === 'returned') {
                     const btnFix = document.createElement('button');
                     btnFix.textContent = 'Исправить';
@@ -125,6 +133,28 @@
 
                 tr.appendChild(td);
                 table.appendChild(tr);
+            }
+        }
+
+        async function loadRevisions(appealId) {
+            const out = document.getElementById('appealVersions');
+            const res = await fetch(`${API}/api/appeal/${appealId}/revisions`);
+            if (!res.ok) {
+                out.className = 'err';
+                out.textContent = 'Ошибка: ' + await res.text();
+                return;
+            }
+            const revs = await res.json();
+            out.className = 'ok';
+            out.textContent = '';
+            if (!revs || revs.length === 0) {
+                out.textContent = `Дело ${appealId}: прошлых редакций нет`;
+                return;
+            }
+            for (const r of revs) {
+                const line = document.createElement('div');
+                line.textContent = `Дело ${appealId}, версия ${r.version}: ${r.request}; основание: ${r.justification || '—'}; причина возврата: ${r.return_reason || '—'}`;
+                out.appendChild(line);
             }
         }
 
