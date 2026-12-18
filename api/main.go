@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"olympiad/internal/storage"
 	"strconv"
+	"strings"
 )
 
 type CreateParticipant struct {
@@ -99,6 +100,22 @@ func createParticipantHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		req.Code = strings.TrimSpace(req.Code)
+		if req.Code == "" {
+			http.Error(w, "код участника обязателен", http.StatusBadRequest)
+			return
+		}
+
+		_, err := storage.GetParticipantByCode(db, req.Code)
+		if err == nil {
+			http.Error(w, "участник с таким кодом уже существует", http.StatusConflict)
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
 		id, err := storage.CreateParticipant(db, req.Code, req.OrderNum)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -136,6 +153,26 @@ func createRoundHandler(db *sql.DB) http.HandlerFunc {
 		var req CreateRound
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		req.Code = strings.TrimSpace(req.Code)
+		if req.Code == "" {
+			http.Error(w, "код тура обязателен", http.StatusBadRequest)
+			return
+		}
+		if req.MaxPoints < 0 {
+			http.Error(w, "максимум тура не может быть отрицательным", http.StatusBadRequest)
+			return
+		}
+
+		_, err := storage.GetRoundByCode(db, req.Code)
+		if err == nil {
+			http.Error(w, "тур с таким кодом уже существует", http.StatusConflict)
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 
@@ -209,6 +246,10 @@ func createScoreHandler(db *sql.DB) http.HandlerFunc {
 		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if req.Value != nil && *req.Value < 0 {
+			http.Error(w, "балл не может быть отрицательным", http.StatusBadRequest)
 			return
 		}
 		if req.Value != nil && *req.Value > round.MaxPoints {
