@@ -46,7 +46,7 @@ func ListRounds(db *sql.DB) ([]Round, error) {
 	}
 	defer rows.Close()
 
-	var result []Round
+	result := []Round{}
 	for rows.Next() {
 		var r Round
 		if err := rows.Scan(&r.ID, &r.Code, &r.OrderNum, &r.MaxPoints, &r.Active); err != nil {

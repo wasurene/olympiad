@@ -41,7 +41,7 @@ func ListParticipant(db *sql.DB) ([]Participant, error) {
 	}
 	defer rows.Close()
 
-	var result []Participant
+	result := []Participant{}
 	for rows.Next() {
 		var p Participant
 		if err := rows.Scan(&p.ID, &p.Code, &p.OrderNum, &p.Active); err != nil {
