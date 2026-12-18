@@ -32,7 +32,7 @@ func GetParticipantByCode(db *sql.DB, code string) (Participant, error) {
 	return p, nil
 }
 
-func ListParticipant(db *sql.DB) ([]Participant, error) {
+func ListParticipant(db queryer) ([]Participant, error) {
 	rows, err := db.Query(
 		`SELECT id, code, order_num, active FROM participant WHERE active = 1 ORDER BY order_num`,
 	)

@@ -13,6 +13,11 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
 func Open(path string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", "file:"+path+"?_fk=1")
 	if err != nil {

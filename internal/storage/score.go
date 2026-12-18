@@ -56,7 +56,7 @@ func SetScore(db *sql.DB, participantID, roundID int, value *int) (int64, error)
 	return id, nil
 }
 
-func GetCurrentScore(db *sql.DB, participantID, roundID int) (*int, int, error) {
+func GetCurrentScore(db queryer, participantID, roundID int) (*int, int, error) {
 	var value sql.NullInt64
 	var version int
 	err := db.QueryRow(

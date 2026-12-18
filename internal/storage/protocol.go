@@ -42,7 +42,7 @@ type MissingCell struct {
 	RoundCode       string `json:"round_code"`
 }
 
-func PreviewProtocol(db *sql.DB) (ProtocolPreview, error) {
+func PreviewProtocol(db queryer) (ProtocolPreview, error) {
 	participant, err := ListParticipant(db)
 	if err != nil {
 		return ProtocolPreview{}, err
@@ -106,7 +106,13 @@ func PreviewProtocol(db *sql.DB) (ProtocolPreview, error) {
 }
 
 func PublishProtocol(db *sql.DB) (int64, error) {
-	preview, err := PreviewProtocol(db)
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	preview, err := PreviewProtocol(tx)
 	if err != nil {
 		return 0, err
 	}
@@ -118,18 +124,11 @@ func PublishProtocol(db *sql.DB) (int64, error) {
 		return 0, fmt.Errorf("нельзя опубликовать: нет участников с полными оценками")
 	}
 
-	tx, err := db.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-
-	code := fmt.Sprintf("P%d", time.Now().Unix())
+	code := fmt.Sprintf("P%d", time.Now().UnixNano())
 	res, err := tx.Exec(
 		`INSERT INTO protocol (code, published_at, state) VALUES (?, datetime('now'), 'published')`,
 		code,
 	)
-
 	if err != nil {
 		return 0, err
 	}

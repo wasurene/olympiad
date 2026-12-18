@@ -36,7 +36,7 @@ func GetRoundByCode(db *sql.DB, code string) (Round, error) {
 	return r, nil
 }
 
-func ListRounds(db *sql.DB) ([]Round, error) {
+func ListRounds(db queryer) ([]Round, error) {
 	rows, err := db.Query(
 		`SELECT id, code, order_num, max_points, active FROM round WHERE active = 1 ORDER BY order_num`,
 	)
