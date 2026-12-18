@@ -77,8 +77,14 @@ func scanAppeal(scanner interface{ Scan(...any) error }) (Appeal, error) {
 }
 
 func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, reason string) (int64, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
 	var scoreID int
-	err := db.QueryRow(
+	err = tx.QueryRow(
 		`SELECT id FROM score WHERE participant_id = ? AND round_id = ?
 		 ORDER BY version DESC LIMIT 1`,
 		participantID, roundID,
@@ -91,7 +97,7 @@ func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, rea
 	}
 
 	var open int
-	err = db.QueryRow(
+	err = tx.QueryRow(
 		`SELECT COUNT(*) FROM appeal
 		 WHERE score_id = ? AND decision = 'pending' AND workflow_status IN ('new','passed_to_c','returned')`,
 		scoreID,
@@ -99,12 +105,13 @@ func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, rea
 	if err != nil {
 		return 0, err
 	}
+
 	if open > 0 {
 		return 0, errors.New("уже есть открытая апелляция на эту оценку")
 	}
 
 	request := fmt.Sprintf("предложенный балл: %d", proposedValue)
-	res, err := db.Exec(
+	res, err := tx.Exec(
 		`INSERT INTO appeal (score_id, request, justification, decision, workflow_status, version)
 		 VALUES (?, ?, ?, 'pending', 'new', 1)`,
 		scoreID, request, reason,
@@ -112,11 +119,21 @@ func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, rea
 	if err != nil {
 		return 0, err
 	}
+
 	id, err := res.LastInsertId()
 	if err != nil {
 		return 0, err
 	}
-	if _, err := db.Exec(`UPDATE appeal SET case_id = ? WHERE id = ?`, fmt.Sprintf("CASE-%d", id), id); err != nil {
+
+	if _, err := tx.Exec(`UPDATE appeal SET case_id = ? WHERE id = ?`, fmt.Sprintf("CASE-%d", id), id); err != nil {
+		return 0, err
+	}
+
+	if err := AddHistory(tx, "участник", "appeal", int(id), "нет", fmt.Sprintf("создана, версия 1: %s", request)); err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return id, nil
