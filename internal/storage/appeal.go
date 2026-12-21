@@ -350,8 +350,15 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersio
 	if err := tx.QueryRow(`SELECT score_id, base_score_version FROM appeal WHERE id = ?`, appealID).Scan(&scoreID, &baseVersion); err != nil {
 		return err
 	}
+	var participantID, roundID int
+	if err := tx.QueryRow(`SELECT participant_id, round_id FROM score WHERE id = ?`, scoreID).Scan(&participantID, &roundID); err != nil {
+		return err
+	}
 	var curScoreVersion int
-	if err := tx.QueryRow(`SELECT version FROM score WHERE id = ?`, scoreID).Scan(&curScoreVersion); err != nil {
+	if err := tx.QueryRow(
+		`SELECT COALESCE(MAX(version), 0) FROM score WHERE participant_id = ? AND round_id = ?`,
+		participantID, roundID,
+	).Scan(&curScoreVersion); err != nil {
 		return err
 	}
 	if baseVersion.Valid && int(baseVersion.Int64) != curScoreVersion {
@@ -416,7 +423,10 @@ func ConfirmAppeal(db *sql.DB, appealID int, expectedVersion int) error {
 		}
 		var participantID, roundID, currentVersion, maxPoints int
 		err = tx.QueryRow(
-			`SELECT s.participant_id, s.round_id, s.version, r.max_points
+			`SELECT s.participant_id, s.round_id,
+			        (SELECT COALESCE(MAX(version), 0) FROM score
+			         WHERE participant_id = s.participant_id AND round_id = s.round_id),
+			        r.max_points
 			 FROM score s JOIN round r ON r.id = s.round_id WHERE s.id = ?`, scoreID,
 		).Scan(&participantID, &roundID, &currentVersion, &maxPoints)
 		if err != nil {

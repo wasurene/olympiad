@@ -69,6 +69,13 @@ func main() {
 		log.Fatal(err)
 	}
 
+	log.Println("API на :8080")
+	if err := http.ListenAndServe(":8080", newHandler(db)); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func newHandler(db *sql.DB) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/participant", createParticipantHandler(db))
 	mux.HandleFunc("GET /api/participant/{code}", getParticipantHandler(db))
@@ -104,11 +111,7 @@ func main() {
 	mux.HandleFunc("GET /api/summary/filter/{code}", getSummaryFilterHandler(db))
 	mux.HandleFunc("GET /api/summary/export", exportSummaryHandler(db))
 	mux.HandleFunc("GET /api/diagnostics", diagnosticsHandler(db))
-
-	log.Println("API на :8080")
-	if err := http.ListenAndServe(":8080", corsMiddleware(idempotencyMiddleware(db, mux))); err != nil {
-		log.Fatal(err)
-	}
+	return corsMiddleware(idempotencyMiddleware(db, mux))
 }
 
 func createParticipantHandler(db *sql.DB) http.HandlerFunc {
