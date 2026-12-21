@@ -93,6 +93,10 @@ func main() {
 	mux.HandleFunc("POST /api/import/scores/preview", importPreviewHandler(db))
 	mux.HandleFunc("POST /api/import/scores", importApplyHandler(db))
 	mux.HandleFunc("GET /api/import/log", importLogHandler(db))
+	mux.HandleFunc("GET /api/summary", summaryHandler(db))
+	mux.HandleFunc("POST /api/summary/filter", saveSummaryFilterHandler(db))
+	mux.HandleFunc("GET /api/summary/filter/{code}", getSummaryFilterHandler(db))
+	mux.HandleFunc("GET /api/summary/export", exportSummaryHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -833,5 +837,107 @@ func importLogHandler(db *sql.DB) http.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(rows)
+	}
+}
+
+func parseSummaryCriteria(r *http.Request) storage.SummaryCriteria {
+	q := r.URL.Query()
+	c := storage.SummaryCriteria{
+		ChangedOnly:  q.Get("changed_only") == "1" || q.Get("changed_only") == "true",
+		WithDecision: q.Get("with_decision") == "1" || q.Get("with_decision") == "true",
+		Search:       q.Get("search"),
+	}
+	if n, err := strconv.Atoi(q.Get("min_place")); err == nil {
+		c.MinPlace = n
+	}
+	if n, err := strconv.Atoi(q.Get("max_place")); err == nil {
+		c.MaxPlace = n
+	}
+	return c
+}
+
+func summaryHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fromID, _ := strconv.Atoi(r.URL.Query().Get("protocol_from"))
+		toID, _ := strconv.Atoi(r.URL.Query().Get("protocol_to"))
+		view, err := storage.BuildSummary(db, fromID, toID, parseSummaryCriteria(r))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(view)
+	}
+}
+
+func saveSummaryFilterHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Code           string                  `json:"code"`
+			Criteria       storage.SummaryCriteria `json:"criteria"`
+			ProtocolFromID int                     `json:"protocol_from_id"`
+			ProtocolToID   int                     `json:"protocol_to_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "неверный ввод", http.StatusBadRequest)
+			return
+		}
+		view, err := storage.BuildSummary(db, req.ProtocolFromID, req.ProtocolToID, req.Criteria)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		saved, err := storage.SaveSummaryFilter(db, req.Code, view)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(saved)
+	}
+}
+
+func getSummaryFilterHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		saved, err := storage.GetSummaryFilter(db, r.PathValue("code"))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(saved)
+	}
+}
+
+func exportSummaryHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var rows []storage.SummaryRow
+
+		if code := r.URL.Query().Get("code"); code != "" {
+			saved, err := storage.GetSummaryFilter(db, code)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			rows = saved.Rows
+		} else {
+			fromID, _ := strconv.Atoi(r.URL.Query().Get("protocol_from"))
+			toID, _ := strconv.Atoi(r.URL.Query().Get("protocol_to"))
+			view, err := storage.BuildSummary(db, fromID, toID, parseSummaryCriteria(r))
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			rows = view.Rows
+		}
+
+		data, err := storage.ExportSummaryCSV(rows)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
+		w.Write(data)
 	}
 }
