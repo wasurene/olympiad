@@ -1051,7 +1051,7 @@ func idempotencyMiddleware(db *sql.DB, next http.Handler) http.Handler {
 			_, _ = db.Exec(
 				`INSERT OR IGNORE INTO command_log
 				     (command_id, response, created_at, command_type, request_hash, status_code, profile)
-				 VALUES (?, ?, datetime('now'), ?, ?, ?, ?)`,
+				 VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), ?, ?, ?, ?)`,
 				commandID, cw.body.String(), r.Method+" "+r.URL.Path, hash, status, profile,
 			)
 		} else {

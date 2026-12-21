@@ -301,14 +301,14 @@ func SaveSummaryFilter(db *sql.DB, code string, view SummaryView) (SavedFilter, 
 
 	if _, err := db.Exec(
 		`INSERT INTO saved_filter (code, criteria, protocol_from, protocol_to, version_key, snapshot, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+		 VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%S+00:00','now'))
 		 ON CONFLICT(code) DO UPDATE SET
 		     criteria = excluded.criteria,
 		     protocol_from = excluded.protocol_from,
 		     protocol_to = excluded.protocol_to,
 		     version_key = excluded.version_key,
 		     snapshot = excluded.snapshot,
-		     created_at = datetime('now')`,
+		     created_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now')`,
 		code, string(critJSON), view.ProtocolFromID, view.ProtocolToID, view.VersionKey, string(rowsJSON),
 	); err != nil {
 		return SavedFilter{}, err

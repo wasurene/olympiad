@@ -142,7 +142,7 @@ func publishProtocolTx(tx *sql.Tx) (int64, error) {
 
 	code := fmt.Sprintf("P%d", time.Now().UnixNano())
 	res, err := tx.Exec(
-		`INSERT INTO protocol (code, published_at, state, rule_version) VALUES (?, datetime('now'), 'published', ?)`,
+		`INSERT INTO protocol (code, published_at, state, rule_version) VALUES (?, strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), 'published', ?)`,
 		code, CurrentRuleVersion,
 	)
 	if err != nil {

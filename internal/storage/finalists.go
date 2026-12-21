@@ -48,8 +48,8 @@ func SetQuota(db *sql.DB, quota int) error {
 
 	old, _ := GetQuota(db)
 	if _, err := tx.Exec(
-		`INSERT INTO quota (id, value, updated_at) VALUES (1, ?, datetime('now'))
-		 ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+		`INSERT INTO quota (id, value, updated_at) VALUES (1, ?, strftime('%Y-%m-%dT%H:%M:%S+00:00','now'))
+		 ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now')`,
 		quota,
 	); err != nil {
 		return err

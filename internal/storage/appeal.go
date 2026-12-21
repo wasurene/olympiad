@@ -303,7 +303,7 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
 	defer tx.Rollback()
 
 	res, err := tx.Exec(
-		`UPDATE appeal SET decision = ?, decided_at = datetime('now'), workflow_status = 'decided'
+		`UPDATE appeal SET decision = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), workflow_status = 'decided'
 		 WHERE id = ? AND decision = 'pending' AND workflow_status = 'passed_to_c'`,
 		decision, appealID,
 	)
