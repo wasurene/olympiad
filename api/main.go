@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"olympiad/internal/storage"
@@ -89,6 +90,9 @@ func main() {
 	mux.HandleFunc("POST /api/quota", setQuotaHandler(db))
 	mux.HandleFunc("GET /api/finalists", finalistsHandler(db))
 	mux.HandleFunc("POST /api/finalists/apply", applyFinalistsHandler(db))
+	mux.HandleFunc("POST /api/import/scores/preview", importPreviewHandler(db))
+	mux.HandleFunc("POST /api/import/scores", importApplyHandler(db))
+	mux.HandleFunc("GET /api/import/log", importLogHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -776,5 +780,58 @@ func applyFinalistsHandler(db *sql.DB) http.HandlerFunc {
 			"finalists": list,
 			"changes":   changes,
 		})
+	}
+}
+
+func importPreviewHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
+			return
+		}
+		preview := storage.PreviewImport(db, r.URL.Query().Get("filename"), data)
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(preview)
+	}
+}
+
+func importApplyHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
+			return
+		}
+		profile := r.Header.Get("X-Profile")
+		if profile == "" {
+			profile = "секретарь"
+		}
+		preview, err := storage.ApplyImport(db, r.URL.Query().Get("filename"), data, profile)
+		w.Header().Set("Content-Type", "application/json")
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "preview": preview})
+			return
+		}
+		json.NewEncoder(w).Encode(preview)
+	}
+}
+
+func importLogHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit := 50
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if n, err := strconv.Atoi(s); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		rows, err := storage.ListImportLog(db, limit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(rows)
 	}
 }
