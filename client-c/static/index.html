@@ -220,6 +220,7 @@
         const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const cmdId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
         let selectedCaseId = Number(sessionStorage.getItem('c2case') || 0);
+        let currentCaseVersion = 0;
         let cachedAppeals = [];
 
         function showMsg(text, ok) {
@@ -311,6 +312,7 @@
             } catch (e) { $('c2case').textContent = 'Ошибка загрузки: ' + e.message; return; }
             if (!a) { $('c2case').textContent = 'Дело не найдено'; return; }
 
+            currentCaseVersion = a.version;
             $('c2form').hidden = false;
             $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}`;
 
@@ -353,22 +355,22 @@
             }
         };
 
-        async function sendDecision(decision, extra) {
+        async function sendDecision(decision, extra, version) {
             try {
                 await api(`/api/appeal/${selectedCaseId}/decision`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Profile': 'член жюри', 'X-Command-Id': cmdId() },
-                    body: JSON.stringify({ decision, comment: extra || '' }),
+                    body: JSON.stringify({ decision, comment: extra || '', expected_version: version }),
                 });
                 showMsg('Решение сохранено: ' + decision, true);
                 await openCase();
                 await loadAppeals();
-            } catch (e) { showMsg('Ошибка: ' + e.message, false); }
+            } catch (e) { showMsg('Ошибка: ' + e.message + ' — обновите основание и решите заново', false); }
         }
 
         $('c2apply').onclick = () => {
             saveC2();
-            sendDecision($('c2m1verdict').value);
+            sendDecision($('c2m1verdict').value, '', currentCaseVersion);
         };
 
         $('c2chairapply').onclick = () => {
@@ -379,7 +381,7 @@
                 return;
             }
             saveC2();
-            sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value);
+            sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value, currentCaseVersion);
         };
 
         async function loadFinalists() {
@@ -443,7 +445,7 @@
                 });
                 renderFinalists(res.finalists);
                 $('c3changes').className = 'panel ok';
-                $('c3changes').innerHTML = `<b>Состав утверждён (набор ${res.changes.set_id}).</b><br>Вошли: ${esc(res.changes.added.join(', ') || 'нет')}<br>Выбыли: ${esc(res.changes.removed.join(', ') || 'нет')}`;
+                $('c3changes').innerHTML = `<b>Состав утверждён (набор ${esc(res.changes.set_id)}).</b><br>Вошли: ${esc(res.changes.added.join(', ') || 'нет')}<br>Выбыли: ${esc(res.changes.removed.join(', ') || 'нет')}`;
                 showMsg('Решение жюри утверждено', true);
             } catch (e) { showMsg('Ошибка: ' + e.message, false); }
         };

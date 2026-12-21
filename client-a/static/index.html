@@ -227,7 +227,6 @@
             $('a1offline').textContent = '';
             renderA1();
             renderProtocol();
-            renderChart();
         }
 
         function renderA1() {
@@ -287,8 +286,6 @@
             $('a2chartTable').innerHTML = '<tr><th>Показатель</th><th>Сумма, баллы</th></tr>' +
                 rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('');
         }
-
-        function renderChart() { renderProtocol(); }
 
         async function loadRoundsForSelect() {
             try {
@@ -391,7 +388,6 @@
                         reason: d.reason,
                     }),
                 });
-                d.status = 'отправлено: дело ' + (res.case_id || '') + ', версия ' + (res.version || 1);
                 saveDrafts(loadDrafts().filter(x => x.commandId !== commandId));
                 $('a3status').className = 'ok';
                 $('a3status').textContent = 'Отправлено: ' + JSON.stringify(res);
@@ -401,8 +397,7 @@
                 loadAppeals();
             } catch (e) {
                 d.status = 'не отправлено: ' + e.message;
-                const cur = loadDrafts().map(x => x.commandId === commandId ? d : x);
-                saveDrafts(cur);
+                saveDrafts(loadDrafts().map(x => x.commandId === commandId ? d : x));
                 $('a3status').className = 'err';
                 $('a3status').textContent = d.status + '. Черновик сохранён — повторите отправку после восстановления связи';
                 renderDrafts();
@@ -498,7 +493,7 @@
                     await api('/api/appeal/' + a.id + '/revise', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', 'X-Profile': 'участник', 'X-Command-Id': localStorage.getItem(cmdKey) },
-                        body: JSON.stringify({ proposed_value: Number(proposed), reason }),
+                        body: JSON.stringify({ proposed_value: Number(proposed), reason, expected_version: a.version }),
                     });
                     localStorage.removeItem(cmdKey);
                     $('revMsg').className = 'ok';
@@ -544,9 +539,8 @@
                 if (!prev) {
                     div.innerHTML = '<span class="muted">Нет прошлой редакции для сравнения</span>';
                 } else {
-                    const curProposed = a.proposed_value >= 0 ? String(a.proposed_value) : a.request;
                     const oldProp = prev.request;
-                    const propChanged = oldProp !== ('предложенный балл: ' + a.proposed_value) && oldProp !== curProposed;
+                    const propChanged = oldProp !== ('предложенный балл: ' + a.proposed_value) && oldProp !== a.request;
                     const reasonChanged = (prev.justification || '') !== (a.justification || '');
                     div.innerHTML = `<table>
                         <tr><th>Поле</th><th>Было (версия ${esc(prev.version)})</th><th>Стало (версия ${esc(a.version)})</th></tr>

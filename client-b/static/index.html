@@ -229,6 +229,18 @@
             <button id="b3importLogBtn">Показать журнал</button>
             <table id="b3importLog"></table>
         </div>
+
+        <div class="panel">
+            <h3>Выгрузка сводки report.csv (председатель)</h3>
+            <div class="field">
+                <label for="b3exportCode">Код сохранённого отбора из C</label>
+                <input id="b3exportCode" placeholder="F1">
+                <button id="b3exportSaved">Выгрузить снимок по коду</button>
+                <button id="b3exportCurrent">Выгрузить текущий отбор</button>
+                <label><input type="checkbox" id="b3expChanged"> только изменённые</label>
+            </div>
+            <div id="b3exportMsg" role="status"></div>
+        </div>
     </section>
 
     <section id="b4" class="screen">
@@ -281,8 +293,7 @@
         }
 
         function headers(extra) {
-            const h = Object.assign({ 'X-Profile': $('profile').value }, extra || {});
-            return h;
+            return Object.assign({ 'X-Profile': $('profile').value }, extra || {});
         }
 
         async function api(path, opts = {}) {
@@ -357,7 +368,7 @@
             const code = $('b1code').value.trim().toLowerCase();
             const onlyMissing = $('b1missing').checked;
             const round = $('b1round').value;
-            let list = participants.filter(p => {
+            const list = participants.filter(p => {
                 if (code && !p.code.toLowerCase().includes(code)) return false;
                 if (onlyMissing && p.missing.length === 0) return false;
                 if (round) {
@@ -415,7 +426,7 @@
             }
         }
 
-        ['b1code'].forEach(id => $(id).addEventListener('input', () => { page = 1; renderTable(); }));
+        $('b1code').addEventListener('input', () => { page = 1; renderTable(); });
         $('b1missing').onchange = () => { page = 1; renderTable(); };
         $('b1sort').onchange = renderTable;
         $('b1dir').onchange = renderTable;
@@ -440,20 +451,18 @@
             await loadBreakdown();
         }
 
-        let b2data = null;
-
         async function loadBreakdown() {
             const code = $('b2code').value.trim();
             if (!code) return;
             sessionStorage.setItem('b2code', code);
+            let b;
             try {
-                b2data = await api('/api/participant/' + encodeURIComponent(code) + '/breakdown');
+                b = await api('/api/participant/' + encodeURIComponent(code) + '/breakdown');
             } catch (e) {
                 $('b2out').innerHTML = `<div class="panel err">Ошибка: ${esc(e.message)}</div>`;
                 $('b2appeals').innerHTML = '';
                 return;
             }
-            const b = b2data;
             let html = '<table><tr><th>Тур</th><th>Балл, баллы</th><th>Редакция</th></tr>';
             for (const s of b.scores) {
                 html += `<tr><td>${esc(s.round_code)}</td><td>${s.value === null ? 'не внесено' : esc(s.value)}</td><td>${esc(s.version)}</td></tr>`;
@@ -485,20 +494,20 @@
                 if (a.workflow_status === 'new' && a.decision === 'pending') {
                     const btnPass = document.createElement('button');
                     btnPass.textContent = 'Передать в C';
-                    btnPass.onclick = () => appealAction(a.id, 'pass');
+                    btnPass.onclick = () => appealAction(a.id, 'pass', '', a.version);
                     const btnReturn = document.createElement('button');
                     btnReturn.textContent = 'Вернуть на правку';
                     btnReturn.onclick = () => {
                         const reason = $('b2reason').value.trim() || prompt('Причина возврата:');
                         if (!reason) return;
-                        appealAction(a.id, 'return', reason);
+                        appealAction(a.id, 'return', reason, a.version);
                     };
                     div.appendChild(btnPass);
                     div.appendChild(btnReturn);
                 } else if (a.workflow_status === 'decided') {
                     const btnConfirm = document.createElement('button');
                     btnConfirm.textContent = 'Подтвердить итог';
-                    btnConfirm.onclick = () => appealActionConfirm(a.id);
+                    btnConfirm.onclick = () => appealActionConfirm(a.id, a.version);
                     div.appendChild(btnConfirm);
                     if (a.decision === 'accepted') {
                         const hint = document.createElement('span');
@@ -513,9 +522,10 @@
                 btnRevs.onclick = async () => {
                     try {
                         const revs = await api('/api/appeal/' + a.id + '/revisions');
-                        div.innerHTML = '';
-                        div.appendChild(btnRevs);
+                        const old = div.querySelector('.revbox');
+                        if (old) old.remove();
                         const t = document.createElement('table');
+                        t.className = 'revbox';
                         t.innerHTML = '<tr><th>Версия</th><th>Запрос</th><th>Основание</th><th>Причина возврата</th><th>Сохранено</th></tr>' +
                             revs.map(r => `<tr><td>${esc(r.version)}</td><td>${esc(r.request)}</td><td>${esc(r.justification)}</td><td>${esc(r.return_reason)}</td><td>${esc(r.saved_at)}</td></tr>`).join('');
                         div.appendChild(t);
@@ -526,27 +536,28 @@
             }
         }
 
-        async function appealAction(id, action, reason) {
+        async function appealAction(id, action, reason, version) {
             try {
                 await api(`/api/appeal/${id}/review`, {
                     method: 'POST',
                     headers: headers({ 'Content-Type': 'application/json', 'X-Command-Id': cmdId() }),
-                    body: JSON.stringify({ action, reason: reason || '' }),
+                    body: JSON.stringify({ action, reason: reason || '', expected_version: version }),
                 });
                 msg(action === 'pass' ? 'Передано в C' : 'Возвращено на правку', true);
                 await loadBreakdown();
-            } catch (e) { msg('Ошибка: ' + e.message, false); }
+            } catch (e) { msg('Ошибка: ' + e.message + ' — обновите данные и повторите', false); }
         }
 
-        async function appealActionConfirm(id) {
+        async function appealActionConfirm(id, version) {
             try {
                 const res = await api(`/api/appeal/${id}/confirm`, {
                     method: 'POST',
-                    headers: headers({ 'X-Command-Id': cmdId() }),
+                    headers: headers({ 'Content-Type': 'application/json', 'X-Command-Id': cmdId() }),
+                    body: JSON.stringify({ expected_version: version }),
                 });
                 msg('Итог подтверждён: ' + JSON.stringify(res), true);
                 await loadBreakdown();
-            } catch (e) { msg('Ошибка: ' + e.message, false); }
+            } catch (e) { msg('Ошибка: ' + e.message + ' — обновите данные и повторите', false); }
         }
 
         $('b2load').onclick = loadBreakdown;
@@ -626,9 +637,8 @@
         $('b3latest').onclick = async () => {
             try {
                 const p = await api('/api/protocol/latest');
-                let html = `<div class="panel">Протокол ${esc(p.code)} · правило V${esc(p.rule_version)} · ${esc(p.published_at)} · ${esc(p.state)}<table><tr><th>Участник</th><th>Сумма</th><th>Место</th></tr>` +
+                $('b3latestOut').innerHTML = `<div class="panel">Протокол ${esc(p.code)} · правило V${esc(p.rule_version)} · ${esc(p.published_at)} · ${esc(p.state)}<table><tr><th>Участник</th><th>Сумма</th><th>Место</th></tr>` +
                     p.results.map(r => `<tr><td>${esc(r.participant_code)}</td><td>${esc(r.total)}</td><td>${esc(r.place)}</td></tr>`).join('') + '</table></div>';
-                $('b3latestOut').innerHTML = html;
             } catch (e) { $('b3latestOut').textContent = 'Ошибка: ' + e.message; }
         };
 
@@ -673,7 +683,7 @@
                 ? `Файл ${p.filename}: принять ${p.accepted}, пропустить ${p.skipped}, отклонено ${p.rejected}`
                 : `Файл ${p.filename}: отклонён — ${p.reason || 'есть ошибки'}`;
             let html = '<tr><th>Строка</th><th>Участник</th><th>Тур</th><th>Балл</th><th>Статус</th><th>Поле</th><th>Сообщение</th></tr>';
-            for (const r of p.rows) {
+            for (const r of p.rows || []) {
                 html += `<tr><td>${esc(r.line)}</td><td>${esc(r.participant_code)}</td><td>${esc(r.round_code)}</td><td>${r.points ?? ''}</td><td>${esc(r.status)}</td><td>${esc(r.field || '')}</td><td>${esc(r.message || '')}</td></tr>`;
             }
             $('b3importTable').innerHTML = html;
@@ -689,7 +699,7 @@
                 });
                 const data = await res.json();
                 if (!res.ok) {
-                    renderImport(data.preview || { filename: importFileName, rows: [], reason: data.error });
+                    renderImport(data.preview || { filename: importFileName, rows: [], can_apply: false, reason: data.error });
                     msg('Импорт отклонён: ' + (data.error || res.statusText), false);
                     return;
                 }
@@ -712,6 +722,35 @@
             } catch (e) { msg('Ошибка: ' + e.message, false); }
         }
         $('b3importLogBtn').onclick = loadImportLog;
+
+        async function downloadReport(query) {
+            try {
+                const res = await fetch(`${API}/api/summary/export?${query}`, { headers: headers() });
+                if (!res.ok) throw new Error(await res.text());
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'report.csv';
+                a.click();
+                URL.revokeObjectURL(url);
+                $('b3exportMsg').className = 'ok';
+                $('b3exportMsg').textContent = 'Файл report.csv сформирован';
+            } catch (e) {
+                $('b3exportMsg').className = 'err';
+                $('b3exportMsg').textContent = 'Ошибка выгрузки: ' + e.message;
+            }
+        }
+
+        $('b3exportSaved').onclick = () => {
+            const code = $('b3exportCode').value.trim();
+            if (!code) { $('b3exportMsg').className = 'err'; $('b3exportMsg').textContent = 'Укажите код отбора из C'; return; }
+            downloadReport('code=' + encodeURIComponent(code));
+        };
+
+        $('b3exportCurrent').onclick = () => {
+            downloadReport($('b3expChanged').checked ? 'changed_only=1' : '');
+        };
 
         let historyRows = [];
 

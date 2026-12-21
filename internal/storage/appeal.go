@@ -6,6 +6,34 @@ import (
 	"fmt"
 )
 
+type StaleVersionError struct {
+	Message        string
+	CurrentVersion int
+}
+
+func (e *StaleVersionError) Error() string { return e.Message }
+
+func checkExpectedVersion(tx *sql.Tx, appealID, expected int) error {
+	if expected <= 0 {
+		return nil
+	}
+	var actual int
+	err := tx.QueryRow(`SELECT version FROM appeal WHERE id = ?`, appealID).Scan(&actual)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("апелляция не найдена")
+	}
+	if err != nil {
+		return err
+	}
+	if actual != expected {
+		return &StaleVersionError{
+			Message:        fmt.Sprintf("устаревшая версия: ожидалась %d, актуальная %d", expected, actual),
+			CurrentVersion: actual,
+		}
+	}
+	return nil
+}
+
 type Appeal struct {
 	ID             int    `json:"id"`
 	CaseID         string `json:"case_id"`
@@ -186,12 +214,16 @@ func ListAllAppeals(db *sql.DB) ([]Appeal, error) {
 	return result, nil
 }
 
-func ReviewAppeal(db *sql.DB, appealID int, action, reason string) error {
+func ReviewAppeal(db *sql.DB, appealID int, action, reason string, expectedVersion int) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+
+	if err := checkExpectedVersion(tx, appealID, expectedVersion); err != nil {
+		return err
+	}
 
 	switch action {
 	case "return":
@@ -238,7 +270,7 @@ func ReviewAppeal(db *sql.DB, appealID int, action, reason string) error {
 	return tx.Commit()
 }
 
-func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string) error {
+func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string, expectedVersion int) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -261,6 +293,13 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string) er
 
 	if status != "returned" {
 		return errors.New("исправить можно только возвращенную апелляцию")
+	}
+
+	if expectedVersion > 0 && version != expectedVersion {
+		return &StaleVersionError{
+			Message:        fmt.Sprintf("устаревшая версия: ожидалась %d, актуальная %d", expectedVersion, version),
+			CurrentVersion: version,
+		}
 	}
 
 	if _, err := tx.Exec(
@@ -291,7 +330,7 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string) er
 	return tx.Commit()
 }
 
-func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
+func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersion int) error {
 	if decision != "accepted" && decision != "rejected" {
 		return errors.New("недопустимое решение")
 	}
@@ -301,6 +340,26 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
 		return err
 	}
 	defer tx.Rollback()
+
+	if err := checkExpectedVersion(tx, appealID, expectedVersion); err != nil {
+		return err
+	}
+
+	var scoreID int
+	var baseVersion sql.NullInt64
+	if err := tx.QueryRow(`SELECT score_id, base_score_version FROM appeal WHERE id = ?`, appealID).Scan(&scoreID, &baseVersion); err != nil {
+		return err
+	}
+	var curScoreVersion int
+	if err := tx.QueryRow(`SELECT version FROM score WHERE id = ?`, scoreID).Scan(&curScoreVersion); err != nil {
+		return err
+	}
+	if baseVersion.Valid && int(baseVersion.Int64) != curScoreVersion {
+		return &StaleVersionError{
+			Message:        fmt.Sprintf("основание устарело: оценка изменена, актуальная редакция %d", curScoreVersion),
+			CurrentVersion: curScoreVersion,
+		}
+	}
 
 	res, err := tx.Exec(
 		`UPDATE appeal SET decision = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), workflow_status = 'decided'
@@ -323,12 +382,16 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string) error {
 	return tx.Commit()
 }
 
-func ConfirmAppeal(db *sql.DB, appealID int) error {
+func ConfirmAppeal(db *sql.DB, appealID int, expectedVersion int) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+
+	if err := checkExpectedVersion(tx, appealID, expectedVersion); err != nil {
+		return err
+	}
 
 	var decision, status string
 	var scoreID, proposedValue int

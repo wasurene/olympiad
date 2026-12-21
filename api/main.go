@@ -41,17 +41,20 @@ type CreateAppealRequest struct {
 }
 
 type AppealDecisionRequest struct {
-	Decision string `json:"decision"`
+	Decision        string `json:"decision"`
+	ExpectedVersion int    `json:"expected_version"`
 }
 
 type AppealReviewRequest struct {
-	Action string `json:"action"`
-	Reason string `json:"reason"`
+	Action          string `json:"action"`
+	Reason          string `json:"reason"`
+	ExpectedVersion int    `json:"expected_version"`
 }
 
 type AppealReviseRequest struct {
-	ProposedValue int    `json:"proposed_value"`
-	Reason        string `json:"reason"`
+	ProposedValue   int    `json:"proposed_value"`
+	Reason          string `json:"reason"`
+	ExpectedVersion int    `json:"expected_version"`
 }
 
 func main() {
@@ -526,8 +529,8 @@ func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := storage.SetAppealDecision(db, id, req.Decision); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if err := storage.SetAppealDecision(db, id, req.Decision, req.ExpectedVersion); err != nil {
+			writeAppealError(w, err)
 			return
 		}
 
@@ -597,8 +600,8 @@ func reviewAppealHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := storage.ReviewAppeal(db, id, req.Action, req.Reason); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if err := storage.ReviewAppeal(db, id, req.Action, req.Reason, req.ExpectedVersion); err != nil {
+			writeAppealError(w, err)
 			return
 		}
 
@@ -624,8 +627,8 @@ func reviseAppealHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := storage.ReviseAppeal(db, id, req.ProposedValue, req.Reason); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		if err := storage.ReviseAppeal(db, id, req.ProposedValue, req.Reason, req.ExpectedVersion); err != nil {
+			writeAppealError(w, err)
 			return
 		}
 
@@ -664,8 +667,15 @@ func confirmAppealHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := storage.ConfirmAppeal(db, id); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+		var req struct {
+			ExpectedVersion int `json:"expected_version"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+
+		if err := storage.ConfirmAppeal(db, id, req.ExpectedVersion); err != nil {
+			writeAppealError(w, err)
 			return
 		}
 
@@ -1096,4 +1106,18 @@ func diagnosticsHandler(db *sql.DB) http.HandlerFunc {
 			"last_failure":    lastFailure.String,
 		})
 	}
+}
+
+func writeAppealError(w http.ResponseWriter, err error) {
+	var stale *storage.StaleVersionError
+	if errors.As(err, &stale) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]any{
+			"error":           stale.Message,
+			"current_version": stale.CurrentVersion,
+		})
+		return
+	}
+	http.Error(w, err.Error(), http.StatusBadRequest)
 }

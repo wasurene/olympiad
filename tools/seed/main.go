@@ -104,13 +104,13 @@ func main() {
 			appealsCreated++
 
 			if r.Intn(2) == 0 {
-				_ = storage.ReviewAppeal(db, int(id), "pass", "")
+				_ = storage.ReviewAppeal(db, int(id), "pass", "", 0)
 				dec := "rejected"
 				if r.Intn(2) == 0 {
 					dec = "accepted"
 				}
 
-				_ = storage.SetAppealDecision(db, int(id), dec)
+				_ = storage.SetAppealDecision(db, int(id), dec, 0)
 			}
 		}
 	}
