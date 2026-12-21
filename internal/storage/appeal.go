@@ -19,6 +19,7 @@ type Appeal struct {
 	Version        int    `json:"version"`
 	CreatedAt      string `json:"created_at"`
 	DecidedAt      string `json:"decided_at"`
+	ProposedValue  int    `json:"proposed_value"`
 }
 
 type AppealRevision struct {
@@ -60,6 +61,7 @@ func ListAppealRevision(db *sql.DB, appealID int) ([]AppealRevision, error) {
 
 const appealSelect = `
 	SELECT a.id, COALESCE(a.case_id,''), a.score_id, r.code, a.request, COALESCE(a.justification,''),
+	       COALESCE(a.proposed_value,0),
 	       a.decision, a.workflow_status, COALESCE(a.return_reason,''), a.version,
 	       a.created_at, COALESCE(a.decided_at,'')
 	FROM appeal a
@@ -71,6 +73,7 @@ func scanAppeal(scanner interface{ Scan(...any) error }) (Appeal, error) {
 	var a Appeal
 	err := scanner.Scan(
 		&a.ID, &a.CaseID, &a.ScoreID, &a.RoundCode, &a.Request, &a.Justification,
+		&a.ProposedValue,
 		&a.Decision, &a.WorkflowStatus, &a.ReturnReason, &a.Version, &a.CreatedAt, &a.DecidedAt,
 	)
 	return a, err
@@ -112,9 +115,9 @@ func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, rea
 
 	request := fmt.Sprintf("предложенный балл: %d", proposedValue)
 	res, err := tx.Exec(
-		`INSERT INTO appeal (score_id, request, justification, decision, workflow_status, version)
-		 VALUES (?, ?, ?, 'pending', 'new', 1)`,
-		scoreID, request, reason,
+		`INSERT INTO appeal (score_id, request, justification, decision, workflow_status, version, proposed_value, base_score_version)
+		 VALUES (?, ?, ?, 'pending', 'new', 1, ?, (SELECT version FROM score WHERE id = ?))`,
+		scoreID, request, reason, proposedValue, scoreID,
 	)
 	if err != nil {
 		return 0, err
@@ -327,17 +330,78 @@ func ConfirmAppeal(db *sql.DB, appealID int) error {
 	}
 	defer tx.Rollback()
 
-	res, err := tx.Exec(
-		`UPDATE appeal SET workflow_status = 'confirmed'
-		 WHERE id = ? AND workflow_status = 'decided'`,
-		appealID,
-	)
+	var decision, status string
+	var scoreID, proposedValue int
+	var baseVersion sql.NullInt64
+	err = tx.QueryRow(
+		`SELECT decision, workflow_status, score_id, COALESCE(proposed_value, -1), base_score_version
+		 FROM appeal WHERE id = ?`, appealID,
+	).Scan(&decision, &status, &scoreID, &proposedValue, &baseVersion)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("апелляция не найдена")
+	}
 	if err != nil {
 		return err
 	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
+	if status != "decided" {
 		return errors.New("подтвердить можно только решённую апелляцию")
+	}
+
+	if decision == "accepted" {
+		if proposedValue < 0 {
+			return errors.New("в апелляции не указан предложенный балл")
+		}
+		var participantID, roundID, currentVersion, maxPoints int
+		err = tx.QueryRow(
+			`SELECT s.participant_id, s.round_id, s.version, r.max_points
+			 FROM score s JOIN round r ON r.id = s.round_id WHERE s.id = ?`, scoreID,
+		).Scan(&participantID, &roundID, &currentVersion, &maxPoints)
+		if err != nil {
+			return err
+		}
+		if baseVersion.Valid && int(baseVersion.Int64) != currentVersion {
+			return errors.New("оценка изменена после решения жюри: обновите данные и решите заново")
+		}
+		if proposedValue > maxPoints {
+			return fmt.Errorf("предложенный балл %d больше максимума тура %d", proposedValue, maxPoints)
+		}
+
+		newVersion := currentVersion + 1
+		res, err := tx.Exec(
+			`INSERT INTO score (participant_id, round_id, value, version) VALUES (?, ?, ?, ?)`,
+			participantID, roundID, proposedValue, newVersion,
+		)
+		if err != nil {
+			return err
+		}
+		newScoreID, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if err := AddHistory(tx, "секретарь", "score", int(newScoreID),
+			fmt.Sprintf("редакция %d", currentVersion),
+			fmt.Sprintf("применена апелляция %d: балл %d, редакция %d", appealID, proposedValue, newVersion)); err != nil {
+			return err
+		}
+
+		protocolID, err := publishProtocolTx(tx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`UPDATE appeal SET applied_score_version = ?, protocol_id = ? WHERE id = ?`,
+			newVersion, protocolID, appealID,
+		); err != nil {
+			return err
+		}
+	}
+
+	if _, err := tx.Exec(
+		`UPDATE appeal SET workflow_status = 'confirmed'
+		 WHERE id = ? AND workflow_status = 'decided'`,
+		appealID,
+	); err != nil {
+		return err
 	}
 	if err := AddHistory(tx, "секретарь", "appeal", appealID, "decided", "итог подтверждён"); err != nil {
 		return err

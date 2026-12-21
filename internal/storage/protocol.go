@@ -7,6 +7,8 @@ import (
 	"time"
 )
 
+const CurrentRuleVersion = 2
+
 type ProtocolRow struct {
 	ParticipantCode string `json:"participant_code"`
 	Total           int    `json:"total"`
@@ -19,8 +21,9 @@ type IncompleteRow struct {
 }
 
 type ProtocolPreview struct {
-	Complete   []ProtocolRow   `json:"complete"`
-	Incomplete []IncompleteRow `json:"incomplete"`
+	RuleVersion int             `json:"rule_version"`
+	Complete    []ProtocolRow   `json:"complete"`
+	Incomplete  []IncompleteRow `json:"incomplete"`
 }
 
 type ResultRow struct {
@@ -35,6 +38,7 @@ type ProtocolView struct {
 	PublishedAt string      `json:"published_at"`
 	State       string      `json:"state"`
 	Results     []ResultRow `json:"results"`
+	RuleVersion int         `json:"rule_version"`
 }
 
 type MissingCell struct {
@@ -54,8 +58,9 @@ func PreviewProtocol(db queryer) (ProtocolPreview, error) {
 	}
 
 	preview := ProtocolPreview{
-		Complete:   []ProtocolRow{},
-		Incomplete: []IncompleteRow{},
+		RuleVersion: CurrentRuleVersion,
+		Complete:    []ProtocolRow{},
+		Incomplete:  []IncompleteRow{},
 	}
 
 	var totals []int
@@ -89,7 +94,7 @@ func PreviewProtocol(db queryer) (ProtocolPreview, error) {
 	}
 
 	if len(totals) > 0 {
-		places, err := ranking.PlacesV1(totals)
+		places, err := ranking.PlacesV2(totals)
 		if err != nil {
 			return ProtocolPreview{}, err
 		}
@@ -112,6 +117,17 @@ func PublishProtocol(db *sql.DB) (int64, error) {
 	}
 	defer tx.Rollback()
 
+	id, err := publishProtocolTx(tx)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return id, nil
+}
+
+func publishProtocolTx(tx *sql.Tx) (int64, error) {
 	preview, err := PreviewProtocol(tx)
 	if err != nil {
 		return 0, err
@@ -126,8 +142,8 @@ func PublishProtocol(db *sql.DB) (int64, error) {
 
 	code := fmt.Sprintf("P%d", time.Now().UnixNano())
 	res, err := tx.Exec(
-		`INSERT INTO protocol (code, published_at, state) VALUES (?, datetime('now'), 'published')`,
-		code,
+		`INSERT INTO protocol (code, published_at, state, rule_version) VALUES (?, datetime('now'), 'published', ?)`,
+		code, CurrentRuleVersion,
 	)
 	if err != nil {
 		return 0, err
@@ -159,10 +175,6 @@ func PublishProtocol(db *sql.DB) (int64, error) {
 		return 0, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, err
-	}
-
 	return protocolID, nil
 }
 
@@ -171,9 +183,9 @@ func GetProtocol(db *sql.DB, protocolID int) (ProtocolView, error) {
 	var publishedAt sql.NullString
 
 	err := db.QueryRow(
-		`SELECT id, code, published_at, state FROM protocol WHERE id = ?`,
+		`SELECT id, code, published_at, state, rule_version FROM protocol WHERE id = ?`,
 		protocolID,
-	).Scan(&p.ID, &p.Code, &publishedAt, &p.State)
+	).Scan(&p.ID, &p.Code, &publishedAt, &p.State, &p.RuleVersion)
 	if err != nil {
 		return ProtocolView{}, err
 	}

@@ -85,6 +85,10 @@ func main() {
 	mux.HandleFunc("POST /api/appeal/{id}/revise", reviseAppealHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/confirm", confirmAppealHandler(db))
 	mux.HandleFunc("GET /api/appeal/{id}/revisions", getAppealRevisionsHandler(db))
+	mux.HandleFunc("GET /api/quota", getQuotaHandler(db))
+	mux.HandleFunc("POST /api/quota", setQuotaHandler(db))
+	mux.HandleFunc("GET /api/finalists", finalistsHandler(db))
+	mux.HandleFunc("POST /api/finalists/apply", applyFinalistsHandler(db))
 
 	log.Println("API на :8080")
 	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
@@ -656,6 +660,121 @@ func confirmAppealHandler(db *sql.DB) http.HandlerFunc {
 		json.NewEncoder(w).Encode(map[string]any{
 			"appeal_id": id,
 			"confirmed": true,
+		})
+	}
+}
+
+func getQuotaHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		quota, err := storage.GetQuota(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"quota": quota})
+	}
+}
+
+func setQuotaHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Quota int `json:"quota"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "неверный ввод", http.StatusBadRequest)
+			return
+		}
+		if err := storage.SetQuota(db, req.Quota); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"quota": req.Quota})
+	}
+}
+
+func resolveFinalistParams(db *sql.DB, r *http.Request) (int, int, error) {
+	protocolID := 0
+	quota := 0
+
+	if s := r.URL.Query().Get("protocol_id"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, 0, errors.New("некорректный protocol_id")
+		}
+		protocolID = n
+	}
+	if s := r.URL.Query().Get("quota"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, 0, errors.New("некорректная квота")
+		}
+		quota = n
+	}
+	if protocolID == 0 {
+		proto, err := storage.GetLatestProtocol(db)
+		if err != nil {
+			return 0, 0, errors.New("опубликованный протокол не найден")
+		}
+		protocolID = proto.ID
+	}
+	if quota == 0 {
+		q, err := storage.GetQuota(db)
+		if err != nil {
+			return 0, 0, err
+		}
+		quota = q
+	}
+	return protocolID, quota, nil
+}
+
+func finalistsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		protocolID, quota, err := resolveFinalistParams(db, r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		list, err := storage.CalcFinalists(db, protocolID, quota)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(list)
+	}
+}
+
+func applyFinalistsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ProtocolID int `json:"protocol_id"`
+			Quota      int `json:"quota"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+		protocolID, quota, err := resolveFinalistParams(db, r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if req.ProtocolID != 0 {
+			protocolID = req.ProtocolID
+		}
+		if req.Quota != 0 {
+			quota = req.Quota
+		}
+		list, changes, err := storage.ApplyFinalists(db, protocolID, quota)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"finalists": list,
+			"changes":   changes,
 		})
 	}
 }

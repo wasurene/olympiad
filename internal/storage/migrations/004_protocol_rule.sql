@@ -1,0 +1,1 @@
+ALTER TABLE protocol ADD COLUMN rule_version INTEGER NOT NULL DEFAULT 1;
