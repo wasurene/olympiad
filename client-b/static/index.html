@@ -3,11 +3,29 @@
 
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Секретариат (B)</title>
     <style>
         body {
             font-family: sans-serif;
             margin: 16px;
+            font-size: 14px;
+        }
+
+        nav {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+
+        nav button {
+            padding: 6px 10px;
+        }
+
+        nav button.active {
+            font-weight: bold;
+            text-decoration: underline;
         }
 
         table {
@@ -19,24 +37,56 @@
         th {
             border: 1px solid #999;
             padding: 4px 8px;
+            text-align: left;
         }
 
         .err {
-            color: red;
+            color: #b00000;
         }
 
         .ok {
-            color: green;
+            color: #006400;
         }
 
-        h2 {
-            margin-top: 24px;
+        .muted {
+            color: #555;
         }
 
-        pre {
-            background: #f5f5f5;
+        .field {
+            margin: 6px 0;
+        }
+
+        .screen {
+            display: none;
+        }
+
+        .screen.active {
+            display: block;
+        }
+
+        .panel {
+            border: 1px solid #bbb;
             padding: 8px;
-            border: 1px solid #ccc;
+            margin: 8px 0;
+        }
+
+        :focus {
+            outline: 2px solid #005fcc;
+            outline-offset: 2px;
+        }
+
+        .selected {
+            background: #ddeaff;
+        }
+
+        .inline-err {
+            margin-left: 8px;
+        }
+
+        textarea {
+            width: 100%;
+            max-width: 600px;
+            height: 50px;
         }
     </style>
 </head>
@@ -44,208 +94,688 @@
 <body>
     <h1>Секретариат олимпиады</h1>
 
-    <h2>Предпросмотр протокола</h2>
-    <button id="refresh">Обновить</button>
-    <table id="preview"></table>
-    <div id="incomplete" class="err"></div>
+    <div class="field">
+        <label for="profile">Профиль</label>
+        <select id="profile">
+            <option value="секретарь">секретарь</option>
+            <option value="председатель жюри">председатель жюри</option>
+        </select>
+        <span class="muted">(председатель нужен для импорта, квоты и выгрузки)</span>
+    </div>
 
-    <h2>Разбор участника</h2>
-    <input id="b2code" placeholder="код участника (U1)">
-    <button id="b2load">Разобрать</button>
-    <div id="b2out"></div>
+    <nav aria-label="Экраны секретариата">
+        <button data-screen="b1">B1. Таблица соревнования</button>
+        <button data-screen="b2">B2. Разбор заявки</button>
+        <button data-screen="b3">B3. Проверка и проведение</button>
+        <button data-screen="b4">B4. История операции</button>
+        <button data-screen="diag">Диагностика</button>
+    </nav>
 
-    <h2>Матрица пропусков</h2>
-    <button id="matrixBtn">Показать пропуски</button>
-    <table id="matrix"></table>
+    <div id="msg" role="status" aria-live="polite"></div>
 
-    <h2>Выставить балл</h2>
-    <input id="pcode" placeholder="код участника (U1)">
-    <input id="rcode" placeholder="код тура (R1)">
-    <input id="val" type="number" placeholder="балл">
-    <button id="setScore">Сохранить балл</button>
-    <div id="scoreMsg"></div>
+    <section id="b1" class="screen">
+        <h2>B1. Таблица соревнования</h2>
+        <div class="field">
+            <label for="b1round">Тур</label>
+            <select id="b1round">
+                <option value="">все туры</option>
+            </select>
+            <label for="b1code">Участник</label>
+            <input id="b1code" placeholder="U1">
+            <label><input type="checkbox" id="b1missing"> только с пропусками</label>
+            <button id="b1refresh">Обновить</button>
+            <button id="b1reset">Сбросить отбор</button>
+        </div>
+        <div class="field">
+            <label for="b1sort">Сортировка</label>
+            <select id="b1sort">
+                <option value="place">по месту</option>
+                <option value="total">по сумме</option>
+                <option value="code">по коду</option>
+            </select>
+            <select id="b1dir">
+                <option value="asc">по возрастанию</option>
+                <option value="desc">по убыванию</option>
+            </select>
+            <label for="b1page">Строк на странице</label>
+            <select id="b1page">
+                <option>5</option>
+                <option selected>10</option>
+                <option>20</option>
+            </select>
+            <span id="b1count" class="muted"></span>
+        </div>
+        <table id="b1table"></table>
+        <div class="field">
+            <button id="b1prev">Назад</button>
+            <span id="b1pageinfo"></span>
+            <button id="b1next">Вперёд</button>
+        </div>
+        <div id="b1incomplete" class="muted"></div>
+    </section>
 
-    <h2>Протокол</h2>
-    <button id="publish">Опубликовать</button>
-    <button id="latest">Показать последний</button>
-    <pre id="latestOut"></pre>
+    <section id="b2" class="screen">
+        <h2>B2. Разбор заявки</h2>
+        <div class="field">
+            <label for="b2code">Код участника</label>
+            <input id="b2code" placeholder="U1">
+            <button id="b2load">Разобрать</button>
+        </div>
+        <div id="b2out"></div>
+        <h3>Апелляции участника</h3>
+        <div id="b2appeals"></div>
+        <h3>Связанные действия</h3>
+        <div class="field">
+            <label for="b2reason">Причина возврата</label>
+            <input id="b2reason" placeholder="что исправить" style="width:300px">
+        </div>
+    </section>
 
-    <h2>Апелляции</h2>
-    <button id="appealsBtn">Обновить апелляции</button>
-    <table id="appeals"></table>
-    <div id="appealMsg"></div>
+    <section id="b3" class="screen">
+        <h2>B3. Проверка и проведение</h2>
 
-    <h2>История операций</h2>
-    <button id="historyBtn">Показать историю</button>
-    <table id="history"></table>
+        <div class="panel">
+            <h3>Выставить балл</h3>
+            <div class="field">
+                <label for="b3pcode">Код участника*</label>
+                <input id="b3pcode" placeholder="U1">
+                <span id="e-b3pcode" class="err inline-err" role="alert"></span>
+            </div>
+            <div class="field">
+                <label for="b3rcode">Тур*</label>
+                <input id="b3rcode" list="roundsList" placeholder="R1">
+                <datalist id="roundsList"></datalist>
+                <span id="e-b3rcode" class="err inline-err" role="alert"></span>
+            </div>
+            <div class="field">
+                <label for="b3value">Балл, баллы*</label>
+                <input id="b3value" type="number" min="0" placeholder="0">
+                <span id="e-b3value" class="err inline-err" role="alert"></span>
+                <span id="b3max" class="muted"></span>
+            </div>
+            <button id="b3setScore">Сохранить балл</button>
+            <div id="b3scoreMsg" role="status"></div>
+        </div>
+
+        <div class="panel">
+            <h3>Предпросмотр и публикация протокола</h3>
+            <button id="b3preview">Обновить предпросмотр</button>
+            <button id="b3publish">Опубликовать протокол</button>
+            <div id="b3previewOut"></div>
+            <div id="b3incomplete" class="err"></div>
+            <div id="b3protocolMsg" role="status"></div>
+            <h4>Последний опубликованный протокол</h4>
+            <button id="b3latest">Показать последний</button>
+            <div id="b3latestOut"></div>
+        </div>
+
+        <div class="panel">
+            <h3>Матрица пропусков</h3>
+            <button id="b3matrix">Показать пропуски</button>
+            <table id="b3matrixTable"></table>
+        </div>
+
+        <div class="panel">
+            <h3>Импорт CSV «Баллы за тур» (председатель)</h3>
+            <div class="field">
+                <label for="b3file">Файл CSV</label>
+                <input id="b3file" type="file" accept=".csv,text/csv">
+                <button id="b3importPreview">Предпросмотр</button>
+                <button id="b3importApply" disabled>Подтвердить импорт</button>
+            </div>
+            <div id="b3importInfo" role="status"></div>
+            <table id="b3importTable"></table>
+            <h4>Журнал импортов</h4>
+            <button id="b3importLogBtn">Показать журнал</button>
+            <table id="b3importLog"></table>
+        </div>
+    </section>
+
+    <section id="b4" class="screen">
+        <h2>B4. История операции</h2>
+        <div class="field">
+            <label for="b4type">Объект</label>
+            <select id="b4type">
+                <option value="">все объекты</option>
+                <option value="appeal">апелляция</option>
+                <option value="score">балл</option>
+                <option value="protocol">протокол</option>
+                <option value="finalist_set">финалисты</option>
+                <option value="quota">квота</option>
+                <option value="saved_filter">отбор</option>
+            </select>
+            <label for="b4id">ID объекта</label>
+            <input id="b4id" type="number" min="1" style="width:80px">
+            <button id="b4load">Показать цепочку</button>
+            <button id="b4all">Вся история</button>
+        </div>
+        <table id="b4table"></table>
+        <div id="b4basis" class="panel"></div>
+        <h3>Архивные редакции апелляции</h3>
+        <div class="field">
+            <label for="b4appeal">ID апелляции</label>
+            <input id="b4appeal" type="number" min="1" style="width:80px">
+            <button id="b4revs">Показать редакции</button>
+        </div>
+        <table id="b4revsTable"></table>
+    </section>
+
+    <section id="diag" class="screen">
+        <h2>Панель диагностики</h2>
+        <button id="diagBtn">Обновить</button>
+        <div id="diagOut" class="panel"></div>
+    </section>
 
     <script>
         const API = 'http://localhost:8080';
+        const $ = id => document.getElementById(id);
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const cmdId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
-        async function loadPreview() {
-            const res = await fetch(`${API}/api/protocol/preview`, { method: 'POST' });
-            const data = await res.json();
-            renderPreview(data);
+        $('profile').value = localStorage.getItem('bprofile') || 'секретарь';
+        $('profile').onchange = () => localStorage.setItem('bprofile', $('profile').value);
+
+        function msg(text, ok) {
+            $('msg').className = ok ? 'ok' : 'err';
+            $('msg').textContent = text;
         }
 
-        function renderPreview(data) {
-            const table = document.getElementById('preview');
-            table.innerHTML = '<tr><th>Участник</th><th>Сумма</th><th>Место</th></tr>';
-            for (const row of data.complete) {
+        function headers(extra) {
+            const h = Object.assign({ 'X-Profile': $('profile').value }, extra || {});
+            return h;
+        }
+
+        async function api(path, opts = {}) {
+            const res = await fetch(API + path, opts);
+            const text = await res.text();
+            if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+            try { return JSON.parse(text); } catch { return text; }
+        }
+
+        function showScreen(name) {
+            if (!['b1', 'b2', 'b3', 'b4', 'diag'].includes(name)) name = 'b1';
+            document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+            document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
+            if (location.hash !== '#' + name) location.hash = name;
+            if (name === 'b1') loadTable();
+            if (name === 'b2') openB2();
+            if (name === 'diag') loadDiag();
+        }
+
+        document.querySelectorAll('nav button').forEach(b => b.onclick = () => showScreen(b.dataset.screen));
+        window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+        let participants = [];
+        let missingMatrix = [];
+        let selectedB1 = sessionStorage.getItem('b1selected') || '';
+        let page = 1;
+        let roundScores = {};
+
+        async function loadRounds() {
+            try {
+                const rounds = await api('/api/round');
+                $('b1round').innerHTML = '<option value="">все туры</option>' + rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)}</option>`).join('');
+                $('roundsList').innerHTML = rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)} (макс. ${r.max_points})</option>`).join('');
+            } catch { /* ignore */ }
+        }
+
+        async function loadTable() {
+            try {
+                const [preview, missing] = await Promise.all([
+                    api('/api/protocol/preview', { method: 'POST' }),
+                    api('/api/missing-matrix'),
+                ]);
+                missingMatrix = missing;
+                const byCode = {};
+                for (const row of preview.complete) {
+                    byCode[row.participant_code] = { code: row.participant_code, total: row.total, place: row.place, missing: [] };
+                }
+                for (const inc of preview.incomplete) {
+                    byCode[inc.participant_code] = { code: inc.participant_code, total: null, place: null, missing: inc.missing_rounds };
+                }
+                participants = Object.values(byCode);
+
+                const round = $('b1round').value;
+                roundScores = {};
+                if (round) {
+                    await Promise.all(participants.map(async p => {
+                        try {
+                            const b = await api('/api/participant/' + encodeURIComponent(p.code) + '/breakdown');
+                            const s = (b.scores || []).find(x => x.round_code === round);
+                            if (s) roundScores[p.code] = s;
+                        } catch { /* ignore */ }
+                    }));
+                }
+                page = 1;
+                renderTable();
+            } catch (e) {
+                $('b1table').innerHTML = `<tr><td class="err">Ошибка: ${esc(e.message)}</td></tr>`;
+            }
+        }
+
+        function filtered() {
+            const code = $('b1code').value.trim().toLowerCase();
+            const onlyMissing = $('b1missing').checked;
+            const round = $('b1round').value;
+            let list = participants.filter(p => {
+                if (code && !p.code.toLowerCase().includes(code)) return false;
+                if (onlyMissing && p.missing.length === 0) return false;
+                if (round) {
+                    const s = roundScores[p.code];
+                    if (onlyMissing && s && s.value !== null) return false;
+                }
+                return true;
+            });
+            const field = $('b1sort').value;
+            const dir = $('b1dir').value === 'desc' ? -1 : 1;
+            list.sort((a, b) => {
+                if (field === 'code') return a.code.localeCompare(b.code) * dir;
+                const av = field === 'place' ? a.place : a.total;
+                const bv = field === 'place' ? b.place : b.total;
+                if (av === null && bv === null) return a.code.localeCompare(b.code);
+                if (av === null) return 1;
+                if (bv === null) return -1;
+                return (av - bv) * dir;
+            });
+            return list;
+        }
+
+        function renderTable() {
+            const list = filtered();
+            const size = Number($('b1page').value);
+            const pages = Math.max(1, Math.ceil(list.length / size));
+            if (page > pages) page = pages;
+            const slice = list.slice((page - 1) * size, page * size);
+            const round = $('b1round').value;
+
+            $('b1count').textContent = `Совпадений: ${list.length}`;
+            $('b1pageinfo').textContent = ` стр. ${page} из ${pages} `;
+            $('b1incomplete').textContent = list.length === 0 ? 'Нет записей: измените отбор или сбросьте фильтр' : '';
+
+            const t = $('b1table');
+            t.innerHTML = '<tr><th>Код</th><th>Сумма</th><th>Место</th><th>Пропуски</th>' +
+                (round ? `<th>Балл за ${esc(round)}</th><th>Редакция</th>` : '') + '</tr>';
+            for (const p of slice) {
                 const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${row.participant_code}</td><td>${row.total}</td><td>${row.place}</td>`;
-                table.appendChild(tr);
-            }
-            const inc = document.getElementById('incomplete');
-            inc.textContent = '';
-            if (data.incomplete.length) {
-                inc.textContent = 'С пропусками: ' + data.incomplete
-                    .map(x => x.participant_code + ' (' + x.missing_rounds.join(',') + ')')
-                    .join('; ');
+                if (p.code === selectedB1) tr.className = 'selected';
+                tr.innerHTML = `<td>${esc(p.code)}</td><td>${p.total === null ? '—' : esc(p.total)}</td><td>${p.place === null ? 'нет места (неполные)' : esc(p.place)}</td><td>${esc(p.missing.join(', '))}</td>`;
+                if (round) {
+                    const s = roundScores[p.code];
+                    tr.innerHTML += `<td>${s ? (s.value === null ? 'не внесено' : esc(s.value)) : '—'}</td><td>${s ? esc(s.version) : '—'}</td>`;
+                }
+                tr.style.cursor = 'pointer';
+                tr.onclick = () => {
+                    selectedB1 = p.code;
+                    sessionStorage.setItem('b1selected', p.code);
+                    sessionStorage.setItem('b2code', p.code);
+                    $('b2code').value = p.code;
+                    showScreen('b2');
+                };
+                t.appendChild(tr);
             }
         }
 
-        document.getElementById('refresh').onclick = loadPreview;
+        ['b1code'].forEach(id => $(id).addEventListener('input', () => { page = 1; renderTable(); }));
+        $('b1missing').onchange = () => { page = 1; renderTable(); };
+        $('b1sort').onchange = renderTable;
+        $('b1dir').onchange = renderTable;
+        $('b1page').onchange = () => { page = 1; renderTable(); };
+        $('b1round').onchange = loadTable;
+        $('b1refresh').onclick = loadTable;
+        $('b1prev').onclick = () => { if (page > 1) { page--; renderTable(); } };
+        $('b1next').onclick = () => { const size = Number($('b1page').value); if (page < Math.ceil(filtered().length / size)) { page++; renderTable(); } };
+        $('b1reset').onclick = () => {
+            $('b1round').value = '';
+            $('b1code').value = '';
+            $('b1missing').checked = false;
+            $('b1sort').value = 'place';
+            $('b1dir').value = 'asc';
+            loadTable();
+        };
 
-        document.getElementById('b2load').onclick = async () => {
-            const code = document.getElementById('b2code').value.trim();
+        async function openB2() {
+            const saved = sessionStorage.getItem('b2code');
+            if (saved && document.activeElement !== $('b2code')) $('b2code').value = saved;
+            if (!$('b2code').value.trim()) return;
+            await loadBreakdown();
+        }
+
+        let b2data = null;
+
+        async function loadBreakdown() {
+            const code = $('b2code').value.trim();
             if (!code) return;
-            const res = await fetch(`${API}/api/participant/${code}/breakdown`);
-            const out = document.getElementById('b2out');
-            if (!res.ok) {
-                out.innerHTML = `<div class="err">Ошибка: ${await res.text()}</div>`;
+            sessionStorage.setItem('b2code', code);
+            try {
+                b2data = await api('/api/participant/' + encodeURIComponent(code) + '/breakdown');
+            } catch (e) {
+                $('b2out').innerHTML = `<div class="panel err">Ошибка: ${esc(e.message)}</div>`;
+                $('b2appeals').innerHTML = '';
                 return;
             }
-            const b = await res.json();
-            let html = '<table><tr><th>Тур</th><th>Балл</th><th>Редакция</th></tr>';
+            const b = b2data;
+            let html = '<table><tr><th>Тур</th><th>Балл, баллы</th><th>Редакция</th></tr>';
             for (const s of b.scores) {
-                html += `<tr><td>${s.round_code}</td><td>${s.value === null ? 'не внесено' : s.value}</td><td>${s.version}</td></tr>`;
+                html += `<tr><td>${esc(s.round_code)}</td><td>${s.value === null ? 'не внесено' : esc(s.value)}</td><td>${esc(s.version)}</td></tr>`;
             }
             html += '</table>';
-            html += `<div>Сумма: <b>${b.total}</b></div>`;
-            html += `<div>Текущее место: <b>${b.current_place ?? '—'}</b> (протокол: ${b.current_protocol || 'предпросмотр'})</div>`;
-            html += `<div>Предыдущее место: <b>${b.previous_place ?? '—'}</b> (протокол: ${b.previous_protocol || 'нет'})</div>`;
-            out.innerHTML = html;
-        };
+            html += `<div>Сумма: <b>${esc(b.total)}</b> баллов</div>`;
+            html += `<div>Текущее место: <b>${b.current_place ?? '—'}</b> (${esc(b.current_protocol || 'предпросмотр')})</div>`;
+            html += `<div>Предыдущее место: <b>${b.previous_place ?? '—'}</b> (${esc(b.previous_protocol || 'нет протокола')})</div>`;
+            $('b2out').innerHTML = html;
 
-        document.getElementById('matrixBtn').onclick = async () => {
-            const res = await fetch(`${API}/api/missing-matrix`);
-            const cells = await res.json();
-            const table = document.getElementById('matrix');
-            table.innerHTML = '<tr><th>Участник</th><th>Тур</th></tr>';
-            if (cells.length === 0) {
-                table.innerHTML += '<tr><td colspan="2">Пропусков нет</td></tr>';
+            await loadParticipantAppeals(code);
+        }
+
+        async function loadParticipantAppeals(code) {
+            let appeals = [];
+            try { appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals'); } catch { }
+            const box = $('b2appeals');
+            box.innerHTML = '';
+            if (appeals.length === 0) {
+                box.innerHTML = '<div class="muted">Апелляций нет</div>';
                 return;
             }
-            for (const c of cells) {
-                const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${c.participant_code}</td><td>${c.round_code}</td>`;
-                table.appendChild(tr);
-            }
-        };
+            for (const a of appeals) {
+                const div = document.createElement('div');
+                div.className = 'panel';
+                div.innerHTML = `<b>${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}` +
+                    (a.return_reason ? ` · причина возврата: ${esc(a.return_reason)}` : '');
 
-        document.getElementById('setScore').onclick = async () => {
-            const body = {
-                participant_code: document.getElementById('pcode').value.trim(),
-                round_code: document.getElementById('rcode').value.trim(),
-                value: document.getElementById('val').value === '' ? null : Number(document.getElementById('val').value),
-            };
-            const res = await fetch(`${API}/api/score`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            const text = await res.text();
-            const msg = document.getElementById('scoreMsg');
-            msg.className = res.ok ? 'ok' : 'err';
-            msg.textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
-            if (res.ok) loadPreview();
-        };
-
-        document.getElementById('publish').onclick = async () => {
-            const res = await fetch(`${API}/api/protocol/publish`, { method: 'POST' });
-            const text = await res.text();
-            alert(res.ok ? 'Опубликовано: ' + text : 'Ошибка: ' + text);
-        };
-
-        document.getElementById('latest').onclick = async () => {
-            const res = await fetch(`${API}/api/protocol/latest`);
-            const text = await res.text();
-            document.getElementById('latestOut').textContent = text;
-        };
-
-        async function loadAppeals() {
-            const res = await fetch(`${API}/api/appeals`);
-            const rows = await res.json();
-            const table = document.getElementById('appeals');
-            table.innerHTML = '<tr><th>ID</th><th>Дело</th><th>Тур</th><th>Запрос</th><th>Причина возврата</th><th>Версия</th><th>Статус</th><th>Решение</th><th></th></tr>';
-            for (const a of rows) {
-                const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.return_reason || ''}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
-                const td = document.createElement('td');
-
-                if (a.workflow_status === 'new') {
-                    const btnReturn = document.createElement('button');
-                    btnReturn.textContent = 'Вернуть';
-                    btnReturn.onclick = async () => {
-                        const reason = prompt('Причина возврата:');
-                        if (!reason) return;
-                        const r = await fetch(`${API}/api/appeal/${a.id}/review`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ action: 'return', reason }),
-                        });
-                        const t = await r.text();
-                        document.getElementById('appealMsg').textContent = r.ok ? 'Возвращено: ' + t : 'Ошибка: ' + t;
-                        if (r.ok) loadAppeals();
-                    };
+                if (a.workflow_status === 'new' && a.decision === 'pending') {
                     const btnPass = document.createElement('button');
                     btnPass.textContent = 'Передать в C';
-                    btnPass.onclick = async () => {
-                        const r = await fetch(`${API}/api/appeal/${a.id}/review`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ action: 'pass' }),
-                        });
-                        const t = await r.text();
-                        document.getElementById('appealMsg').textContent = r.ok ? 'Передано: ' + t : 'Ошибка: ' + t;
-                        if (r.ok) loadAppeals();
+                    btnPass.onclick = () => appealAction(a.id, 'pass');
+                    const btnReturn = document.createElement('button');
+                    btnReturn.textContent = 'Вернуть на правку';
+                    btnReturn.onclick = () => {
+                        const reason = $('b2reason').value.trim() || prompt('Причина возврата:');
+                        if (!reason) return;
+                        appealAction(a.id, 'return', reason);
                     };
-                    td.appendChild(btnReturn);
-                    td.appendChild(btnPass);
+                    div.appendChild(btnPass);
+                    div.appendChild(btnReturn);
                 } else if (a.workflow_status === 'decided') {
                     const btnConfirm = document.createElement('button');
-                    btnConfirm.textContent = 'Подтвердить';
-                    btnConfirm.onclick = async () => {
-                        const r = await fetch(`${API}/api/appeal/${a.id}/confirm`, { method: 'POST' });
-                        const t = await r.text();
-                        document.getElementById('appealMsg').textContent = r.ok ? 'Подтверждено: ' + t : 'Ошибка: ' + t;
-                        if (r.ok) loadAppeals();
-                    };
-                    td.appendChild(btnConfirm);
+                    btnConfirm.textContent = 'Подтвердить итог';
+                    btnConfirm.onclick = () => appealActionConfirm(a.id);
+                    div.appendChild(btnConfirm);
+                    if (a.decision === 'accepted') {
+                        const hint = document.createElement('span');
+                        hint.className = 'muted';
+                        hint.textContent = ' подтверждение применит новый балл и опубликует новую редакцию протокола';
+                        div.appendChild(hint);
+                    }
                 }
 
-                tr.appendChild(td);
-                table.appendChild(tr);
+                const btnRevs = document.createElement('button');
+                btnRevs.textContent = 'Редакции';
+                btnRevs.onclick = async () => {
+                    try {
+                        const revs = await api('/api/appeal/' + a.id + '/revisions');
+                        div.innerHTML = '';
+                        div.appendChild(btnRevs);
+                        const t = document.createElement('table');
+                        t.innerHTML = '<tr><th>Версия</th><th>Запрос</th><th>Основание</th><th>Причина возврата</th><th>Сохранено</th></tr>' +
+                            revs.map(r => `<tr><td>${esc(r.version)}</td><td>${esc(r.request)}</td><td>${esc(r.justification)}</td><td>${esc(r.return_reason)}</td><td>${esc(r.saved_at)}</td></tr>`).join('');
+                        div.appendChild(t);
+                    } catch (e) { msg('Ошибка: ' + e.message, false); }
+                };
+                div.appendChild(btnRevs);
+                box.appendChild(div);
             }
         }
 
-        document.getElementById('appealsBtn').onclick = loadAppeals;
+        async function appealAction(id, action, reason) {
+            try {
+                await api(`/api/appeal/${id}/review`, {
+                    method: 'POST',
+                    headers: headers({ 'Content-Type': 'application/json', 'X-Command-Id': cmdId() }),
+                    body: JSON.stringify({ action, reason: reason || '' }),
+                });
+                msg(action === 'pass' ? 'Передано в C' : 'Возвращено на правку', true);
+                await loadBreakdown();
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        }
 
-        document.getElementById('historyBtn').onclick = async () => {
-            const res = await fetch(`${API}/api/history`);
-            const rows = await res.json();
-            const table = document.getElementById('history');
-            table.innerHTML = '<tr><th>ID</th><th>Момент</th><th>Профиль</th><th>Объект</th><th>ID</th><th>Было</th><th>Стало</th></tr>';
-            for (const h of rows) {
-                const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${h.id}</td><td>${h.moment}</td><td>${h.profile}</td><td>${h.object_type}</td><td>${h.object_id}</td><td>${h.old_state}</td><td>${h.new_state}</td>`;
-                table.appendChild(tr);
+        async function appealActionConfirm(id) {
+            try {
+                const res = await api(`/api/appeal/${id}/confirm`, {
+                    method: 'POST',
+                    headers: headers({ 'X-Command-Id': cmdId() }),
+                });
+                msg('Итог подтверждён: ' + JSON.stringify(res), true);
+                await loadBreakdown();
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        }
+
+        $('b2load').onclick = loadBreakdown;
+
+        $('b3rcode').addEventListener('change', () => {
+            const opt = [...$('roundsList').options].find(o => o.value === $('b3rcode').value.trim());
+            $('b3max').textContent = opt ? opt.textContent.replace(/^.*?\(/, '(').replace('макс. ', 'максимум тура: ') : '';
+        });
+
+        function setFieldError(id, text) {
+            $('e-' + id).textContent = text || '';
+        }
+
+        $('b3setScore').onclick = async () => {
+            ['b3pcode', 'b3rcode', 'b3value'].forEach(id => setFieldError(id, ''));
+            const pcode = $('b3pcode').value.trim();
+            const rcode = $('b3rcode').value.trim();
+            const raw = $('b3value').value;
+            let ok = true;
+            if (!pcode) { setFieldError('b3pcode', 'обязательное поле'); ok = false; }
+            if (!rcode) { setFieldError('b3rcode', 'обязательное поле'); ok = false; }
+            if (raw === '') { setFieldError('b3value', 'укажите балл (0 — допустимое значение)'); ok = false; }
+            else {
+                const n = Number(raw);
+                if (!Number.isInteger(n) || n < 0) { setFieldError('b3value', 'целое число не меньше 0'); ok = false; }
+            }
+            if (!ok) { $('b3scoreMsg').textContent = ''; return; }
+            const value = Number(raw);
+            try {
+                const res = await api('/api/score', {
+                    method: 'POST',
+                    headers: headers({ 'Content-Type': 'application/json', 'X-Command-Id': cmdId() }),
+                    body: JSON.stringify({ participant_code: pcode, round_code: rcode, value }),
+                });
+                $('b3scoreMsg').className = 'ok';
+                $('b3scoreMsg').textContent = 'Сохранено: ' + JSON.stringify(res);
+                loadPreviewB3();
+            } catch (e) {
+                $('b3scoreMsg').className = 'err';
+                $('b3scoreMsg').textContent = 'Ошибка: ' + e.message;
             }
         };
 
-        loadPreview();
-        loadAppeals();
+        async function loadPreviewB3() {
+            try {
+                const data = await api('/api/protocol/preview', { method: 'POST' });
+                let html = '<table><tr><th>Участник</th><th>Сумма, баллы</th><th>Место</th></tr>';
+                for (const row of data.complete) {
+                    html += `<tr><td>${esc(row.participant_code)}</td><td>${esc(row.total)}</td><td>${esc(row.place)}</td></tr>`;
+                }
+                html += '</table>';
+                $('b3previewOut').innerHTML = html;
+                $('b3incomplete').textContent = data.incomplete.length
+                    ? 'С пропусками: ' + data.incomplete.map(x => x.participant_code + ' (' + x.missing_rounds.join(',') + ')').join('; ')
+                    : 'Пропусков нет — можно публиковать';
+            } catch (e) {
+                $('b3previewOut').innerHTML = `<div class="err">Ошибка: ${esc(e.message)}</div>`;
+            }
+        }
+
+        $('b3preview').onclick = loadPreviewB3;
+
+        $('b3publish').onclick = async () => {
+            try {
+                const res = await api('/api/protocol/publish', {
+                    method: 'POST',
+                    headers: headers({ 'X-Command-Id': cmdId() }),
+                });
+                $('b3protocolMsg').className = 'ok';
+                $('b3protocolMsg').textContent = 'Опубликовано: ' + JSON.stringify(res);
+            } catch (e) {
+                $('b3protocolMsg').className = 'err';
+                $('b3protocolMsg').textContent = 'Ошибка публикации: ' + e.message;
+            }
+        };
+
+        $('b3latest').onclick = async () => {
+            try {
+                const p = await api('/api/protocol/latest');
+                let html = `<div class="panel">Протокол ${esc(p.code)} · правило V${esc(p.rule_version)} · ${esc(p.published_at)} · ${esc(p.state)}<table><tr><th>Участник</th><th>Сумма</th><th>Место</th></tr>` +
+                    p.results.map(r => `<tr><td>${esc(r.participant_code)}</td><td>${esc(r.total)}</td><td>${esc(r.place)}</td></tr>`).join('') + '</table></div>';
+                $('b3latestOut').innerHTML = html;
+            } catch (e) { $('b3latestOut').textContent = 'Ошибка: ' + e.message; }
+        };
+
+        $('b3matrix').onclick = async () => {
+            try {
+                const cells = await api('/api/missing-matrix');
+                let html = '<tr><th>Участник</th><th>Тур</th></tr>';
+                if (cells.length === 0) html += '<tr><td colspan="2">Пропусков нет</td></tr>';
+                for (const c of cells) html += `<tr><td>${esc(c.participant_code)}</td><td>${esc(c.round_code)}</td></tr>`;
+                $('b3matrixTable').innerHTML = html;
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        };
+
+        let importFileData = null;
+        let importFileName = '';
+
+        $('b3importPreview').onclick = async () => {
+            const f = $('b3file').files[0];
+            $('b3importApply').disabled = true;
+            if (!f) { $('b3importInfo').className = 'err'; $('b3importInfo').textContent = 'Выберите файл CSV'; return; }
+            importFileName = f.name;
+            importFileData = await f.arrayBuffer();
+            try {
+                const res = await fetch(`${API}/api/import/scores/preview?filename=${encodeURIComponent(f.name)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/csv' },
+                    body: importFileData,
+                });
+                const preview = await res.json();
+                renderImport(preview);
+                $('b3importApply').disabled = !preview.can_apply;
+            } catch (e) {
+                $('b3importInfo').className = 'err';
+                $('b3importInfo').textContent = 'Ошибка: ' + e.message;
+            }
+        };
+
+        function renderImport(p) {
+            const info = $('b3importInfo');
+            info.className = p.can_apply ? 'ok' : 'err';
+            info.textContent = p.can_apply
+                ? `Файл ${p.filename}: принять ${p.accepted}, пропустить ${p.skipped}, отклонено ${p.rejected}`
+                : `Файл ${p.filename}: отклонён — ${p.reason || 'есть ошибки'}`;
+            let html = '<tr><th>Строка</th><th>Участник</th><th>Тур</th><th>Балл</th><th>Статус</th><th>Поле</th><th>Сообщение</th></tr>';
+            for (const r of p.rows) {
+                html += `<tr><td>${esc(r.line)}</td><td>${esc(r.participant_code)}</td><td>${esc(r.round_code)}</td><td>${r.points ?? ''}</td><td>${esc(r.status)}</td><td>${esc(r.field || '')}</td><td>${esc(r.message || '')}</td></tr>`;
+            }
+            $('b3importTable').innerHTML = html;
+        }
+
+        $('b3importApply').onclick = async () => {
+            if (!importFileData) return;
+            try {
+                const res = await fetch(`${API}/api/import/scores?filename=${encodeURIComponent(importFileName)}`, {
+                    method: 'POST',
+                    headers: headers({ 'Content-Type': 'text/csv', 'X-Command-Id': cmdId() }),
+                    body: importFileData,
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    renderImport(data.preview || { filename: importFileName, rows: [], reason: data.error });
+                    msg('Импорт отклонён: ' + (data.error || res.statusText), false);
+                    return;
+                }
+                renderImport(data);
+                msg('Импорт выполнен', true);
+                $('b3importApply').disabled = true;
+                loadPreviewB3();
+                loadImportLog();
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        };
+
+        async function loadImportLog() {
+            try {
+                const rows = await api('/api/import/log');
+                let html = '<tr><th>ID</th><th>Файл</th><th>Профиль</th><th>Всего</th><th>Принято</th><th>Пропущено</th><th>Отклонено</th><th>Причина</th><th>Момент</th></tr>';
+                for (const r of rows) {
+                    html += `<tr><td>${esc(r.id)}</td><td>${esc(r.filename)}</td><td>${esc(r.profile)}</td><td>${esc(r.total)}</td><td>${esc(r.accepted)}</td><td>${esc(r.skipped)}</td><td>${esc(r.rejected)}</td><td>${esc(r.reason)}</td><td>${esc(r.created_at)}</td></tr>`;
+                }
+                $('b3importLog').innerHTML = html;
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        }
+        $('b3importLogBtn').onclick = loadImportLog;
+
+        let historyRows = [];
+
+        async function loadHistory() {
+            try {
+                historyRows = await api('/api/history?limit=500');
+            } catch (e) { msg('Ошибка: ' + e.message, false); return; }
+            renderHistory();
+        }
+
+        function renderHistory() {
+            const type = $('b4type').value;
+            const id = $('b4id').value ? Number($('b4id').value) : 0;
+            const list = historyRows.filter(h => (!type || h.object_type === type) && (!id || h.object_id === id));
+            let html = '<tr><th>№</th><th>Момент</th><th>Профиль</th><th>Объект</th><th>ID</th><th>Было</th><th>Стало</th><th></th></tr>';
+            if (list.length === 0) html += '<tr><td colspan="8" class="muted">Событий нет</td></tr>';
+            for (const h of list) {
+                html += `<tr><td>${esc(h.id)}</td><td>${esc(h.moment)}</td><td>${esc(h.profile)}</td><td>${esc(h.object_type)}</td><td>${esc(h.object_id)}</td><td>${esc(h.old_state)}</td><td>${esc(h.new_state)}</td><td><button data-hid="${esc(h.id)}">Основание</button></td></tr>`;
+            }
+            const t = $('b4table');
+            t.innerHTML = html;
+            t.querySelectorAll('button[data-hid]').forEach(b => b.onclick = () => {
+                const h = historyRows.find(x => String(x.id) === b.dataset.hid);
+                $('b4basis').textContent = `Событие ${h.id}: ${h.object_type} #${h.object_id}, профиль ${h.profile}, момент ${h.moment}. Было: ${h.old_state || '—'}. Стало: ${h.new_state || '—'}. Ссылка на основание: ${h.object_type} #${h.object_id}.`;
+            });
+        }
+
+        $('b4load').onclick = async () => { await loadHistory(); renderHistory(); };
+        $('b4all').onclick = async () => { $('b4type').value = ''; $('b4id').value = ''; await loadHistory(); };
+        $('b4type').onchange = renderHistory;
+
+        $('b4revs').onclick = async () => {
+            const id = Number($('b4appeal').value);
+            if (!id) return;
+            try {
+                const revs = await api('/api/appeal/' + id + '/revisions');
+                let html = '<tr><th>Версия</th><th>Запрос</th><th>Основание</th><th>Причина возврата</th><th>Сохранено</th></tr>';
+                if (revs.length === 0) html += '<tr><td colspan="5" class="muted">Прошлых редакций нет</td></tr>';
+                for (const r of revs) {
+                    html += `<tr><td>${esc(r.version)}</td><td>${esc(r.request)}</td><td>${esc(r.justification)}</td><td>${esc(r.return_reason)}</td><td>${esc(r.saved_at)}</td></tr>`;
+                }
+                $('b4revsTable').innerHTML = html;
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        };
+
+        async function loadDiag() {
+            try {
+                const d = await api('/api/diagnostics');
+                $('diagOut').innerHTML = `<div>Сервис: <b>${esc(d.service)}</b></div>
+                    <div>Версия схемы: <b>${esc(d.schema_version || '—')}</b></div>
+                    <div>Последняя команда: <b>${esc(d.last_command_id || '—')}</b></div>
+                    <div>Причина последнего отказа: <b>${esc(d.last_failure || '—')}</b></div>`;
+            } catch (e) {
+                $('diagOut').innerHTML = `<div class="err">Сервис недоступен: ${esc(e.message)}</div>`;
+            }
+        }
+        $('diagBtn').onclick = loadDiag;
+
+        (async () => {
+            await loadRounds();
+            await loadTable();
+            loadPreviewB3();
+            showScreen(location.hash.slice(1) || 'b1');
+        })();
     </script>
 </body>
 
