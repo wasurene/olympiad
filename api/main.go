@@ -2,7 +2,10 @@ package main
 
 //api
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -97,9 +100,10 @@ func main() {
 	mux.HandleFunc("POST /api/summary/filter", saveSummaryFilterHandler(db))
 	mux.HandleFunc("GET /api/summary/filter/{code}", getSummaryFilterHandler(db))
 	mux.HandleFunc("GET /api/summary/export", exportSummaryHandler(db))
+	mux.HandleFunc("GET /api/diagnostics", diagnosticsHandler(db))
 
 	log.Println("API на :8080")
-	if err := http.ListenAndServe(":8080", corsMiddleware(mux)); err != nil {
+	if err := http.ListenAndServe(":8080", corsMiddleware(idempotencyMiddleware(db, mux))); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -686,6 +690,9 @@ func getQuotaHandler(db *sql.DB) http.HandlerFunc {
 
 func setQuotaHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		var req struct {
 			Quota int `json:"quota"`
 		}
@@ -756,6 +763,9 @@ func finalistsHandler(db *sql.DB) http.HandlerFunc {
 
 func applyFinalistsHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		var req struct {
 			ProtocolID int `json:"protocol_id"`
 			Quota      int `json:"quota"`
@@ -802,6 +812,9 @@ func importPreviewHandler(db *sql.DB) http.HandlerFunc {
 
 func importApplyHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
 			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
@@ -911,6 +924,9 @@ func getSummaryFilterHandler(db *sql.DB) http.HandlerFunc {
 
 func exportSummaryHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		var rows []storage.SummaryRow
 
 		if code := r.URL.Query().Get("code"); code != "" {
@@ -939,5 +955,144 @@ func exportSummaryHandler(db *sql.DB) http.HandlerFunc {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
 		w.Write(data)
+	}
+}
+
+const (
+	ProfileSecretary   = "секретарь"
+	ProfileChairman    = "председатель жюри"
+	ProfileMember      = "член жюри"
+	ProfileParticipant = "участник"
+)
+
+func requireChairman(w http.ResponseWriter, r *http.Request) bool {
+	if r.Header.Get("X-Profile") == ProfileChairman {
+		return true
+	}
+	http.Error(w, "действие доступно только председателю жюри", http.StatusForbidden)
+	return false
+}
+
+type captureWriter struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (c *captureWriter) Header() http.Header {
+	return c.header
+}
+
+func (c *captureWriter) WriteHeader(code int) {
+	c.status = code
+}
+
+func (c *captureWriter) Write(p []byte) (int, error) {
+	if c.status == 0 {
+		c.status = http.StatusOK
+	}
+	return c.body.Write(p)
+}
+
+func idempotencyMiddleware(db *sql.DB, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		commandID := strings.TrimSpace(r.Header.Get("X-Command-Id"))
+		if commandID == "" || (r.Method != http.MethodPost && r.Method != http.MethodDelete &&
+			r.Method != http.MethodPut && r.Method != http.MethodPatch) {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		body, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+		if err != nil {
+			http.Error(w, "не удалось прочитать тело запроса", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+
+		sum := sha256.Sum256(append([]byte(r.Method+" "+r.URL.RequestURI()+"\n"), body...))
+		hash := hex.EncodeToString(sum[:])
+
+		var storedResponse, storedHash string
+		var storedStatus int
+		err = db.QueryRow(
+			`SELECT response, COALESCE(request_hash,''), status_code FROM command_log WHERE command_id = ?`,
+			commandID,
+		).Scan(&storedResponse, &storedHash, &storedStatus)
+		if err == nil {
+			if storedHash != hash {
+				http.Error(w, "код команды уже использован с другими данными", http.StatusConflict)
+				return
+			}
+			if storedStatus == 0 {
+				storedStatus = http.StatusOK
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Command-Replay", "1")
+			w.WriteHeader(storedStatus)
+			_, _ = w.Write([]byte(storedResponse))
+			return
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		cw := &captureWriter{header: http.Header{}}
+		next.ServeHTTP(cw, r)
+
+		status := cw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		profile := r.Header.Get("X-Profile")
+
+		if status >= 200 && status < 300 {
+			_, _ = db.Exec(
+				`INSERT OR IGNORE INTO command_log
+				     (command_id, response, created_at, command_type, request_hash, status_code, profile)
+				 VALUES (?, ?, datetime('now'), ?, ?, ?, ?)`,
+				commandID, cw.body.String(), r.Method+" "+r.URL.Path, hash, status, profile,
+			)
+		} else {
+			_, _ = db.Exec(
+				`INSERT INTO failure_log (profile, command_id, object, reason) VALUES (?, ?, ?, ?)`,
+				profile, commandID, r.Method+" "+r.URL.Path, strings.TrimSpace(cw.body.String()),
+			)
+		}
+
+		for k, vals := range cw.header {
+			for _, v := range vals {
+				w.Header().Add(k, v)
+			}
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write(cw.body.Bytes())
+	})
+}
+
+func diagnosticsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		service := "ok"
+		if err := db.Ping(); err != nil {
+			service = "недоступна: " + err.Error()
+		}
+
+		var schemaVersion string
+		_ = db.QueryRow(`SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&schemaVersion)
+
+		var lastCommandID sql.NullString
+		_ = db.QueryRow(`SELECT command_id FROM command_log ORDER BY rowid DESC LIMIT 1`).Scan(&lastCommandID)
+
+		var lastFailure sql.NullString
+		_ = db.QueryRow(`SELECT reason FROM failure_log ORDER BY id DESC LIMIT 1`).Scan(&lastFailure)
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"service":         service,
+			"schema_version":  schemaVersion,
+			"last_command_id": lastCommandID.String,
+			"last_failure":    lastFailure.String,
+		})
 	}
 }
