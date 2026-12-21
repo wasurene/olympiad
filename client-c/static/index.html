@@ -240,6 +240,7 @@
             document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
             document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
             if (location.hash !== '#' + name) location.hash = name;
+            if (name === 'c2') openCase();
             if (name === 'c3') loadFinalists();
             if (name === 'c4') loadSummary();
         }

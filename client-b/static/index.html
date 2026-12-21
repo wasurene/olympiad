@@ -463,7 +463,8 @@
                 $('b2appeals').innerHTML = '';
                 return;
             }
-            let html = '<table><tr><th>Тур</th><th>Балл, баллы</th><th>Редакция</th></tr>';
+            let html = `<div>Участник: <b>${esc(code)}</b></div>`;
+            html += '<table><tr><th>Тур</th><th>Балл, баллы</th><th>Редакция</th></tr>';
             for (const s of b.scores) {
                 html += `<tr><td>${esc(s.round_code)}</td><td>${s.value === null ? 'не внесено' : esc(s.value)}</td><td>${esc(s.version)}</td></tr>`;
             }
