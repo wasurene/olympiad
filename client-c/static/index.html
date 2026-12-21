@@ -3,11 +3,29 @@
 
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Жюри (C)</title>
     <style>
         body {
             font-family: sans-serif;
             margin: 16px;
+            font-size: 14px;
+        }
+
+        nav {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+
+        nav button {
+            padding: 6px 10px;
+        }
+
+        nav button.active {
+            font-weight: bold;
+            text-decoration: underline;
         }
 
         table {
@@ -19,14 +37,51 @@
         th {
             border: 1px solid #999;
             padding: 4px 8px;
+            text-align: left;
         }
 
         .err {
-            color: red;
+            color: #b00000;
         }
 
         .ok {
-            color: green;
+            color: #006400;
+        }
+
+        .muted {
+            color: #555;
+        }
+
+        .field {
+            margin: 6px 0;
+        }
+
+        label {
+            display: inline-block;
+            min-width: 220px;
+        }
+
+        .screen {
+            display: none;
+        }
+
+        .screen.active {
+            display: block;
+        }
+
+        :focus {
+            outline: 2px solid #005fcc;
+            outline-offset: 2px;
+        }
+
+        .border-row {
+            background: #fff6cc;
+        }
+
+        .panel {
+            border: 1px solid #bbb;
+            padding: 8px;
+            margin: 8px 0;
         }
     </style>
 </head>
@@ -34,59 +89,453 @@
 <body>
     <h1>Отбор в финал (жюри)</h1>
 
-    <button id="refresh">Обновить</button>
-    <h2>Апелляции</h2>
-    <table id="appeals"></table>
-    <div id="msg"></div>
+    <nav aria-label="Экраны жюри">
+        <button data-screen="c1">C1. Обезличенные работы</button>
+        <button data-screen="c2">C2. Заседание</button>
+        <button data-screen="c3">C3. Список финалистов</button>
+        <button data-screen="c4">C4. Изменения состава</button>
+    </nav>
+
+    <div id="msg" role="status" aria-live="polite"></div>
+
+    <section id="c1" class="screen">
+        <h2>C1. Обезличенные работы</h2>
+        <div class="field">
+            <label for="c1search">Поиск по делу</label>
+            <input id="c1search" placeholder="CASE-5">
+            <label for="c1status">Статус</label>
+            <select id="c1status">
+                <option value="">все</option>
+                <option value="passed_to_c">передана в C</option>
+                <option value="decided">решена</option>
+            </select>
+            <button id="c1refresh">Обновить</button>
+            <button id="c1reset">Сбросить фильтр</button>
+        </div>
+        <table id="c1table"></table>
+    </section>
+
+    <section id="c2" class="screen">
+        <h2>C2. Заседание</h2>
+        <div id="c2case" class="panel">Дело не выбрано — откройте его из C1.</div>
+        <div id="c2form" hidden>
+            <h3>Заключения членов жюри</h3>
+            <div class="field">
+                <label for="c2m1code">Код члена жюри 1</label>
+                <input id="c2m1code" placeholder="J1">
+                <label for="c2m1verdict">Заключение 1</label>
+                <select id="c2m1verdict">
+                    <option value="">—</option>
+                    <option value="accepted">принять</option>
+                    <option value="rejected">отклонить</option>
+                </select>
+            </div>
+            <div class="field">
+                <label for="c2m2code">Код члена жюри 2</label>
+                <input id="c2m2code" placeholder="J2">
+                <label for="c2m2verdict">Заключение 2</label>
+                <select id="c2m2verdict">
+                    <option value="">—</option>
+                    <option value="accepted">принять</option>
+                    <option value="rejected">отклонить</option>
+                </select>
+            </div>
+            <button id="c2check">Сравнить заключения</button>
+            <div id="c2result" class="panel" role="status"></div>
+
+            <div id="c2applyPanel" hidden>
+                <button id="c2apply">Применить решение жюри</button>
+            </div>
+
+            <div id="c2chairPanel" class="panel" hidden>
+                <h3>Расхождение: итог председателя</h3>
+                <div class="field">
+                    <label for="c2chaircode">Код председателя</label>
+                    <input id="c2chaircode" placeholder="CH1">
+                </div>
+                <div class="field">
+                    <label for="c2chairverdict">Заключение председателя</label>
+                    <select id="c2chairverdict">
+                        <option value="">—</option>
+                        <option value="accepted">принять</option>
+                        <option value="rejected">отклонить</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="c2chairexplain">Пояснение</label>
+                    <input id="c2chairexplain" placeholder="почему такое решение">
+                </div>
+                <button id="c2chairapply">Утвердить решение председателя</button>
+            </div>
+        </div>
+    </section>
+
+    <section id="c3" class="screen">
+        <h2>C3. Список финалистов</h2>
+        <div class="field">
+            <label for="c3quota">Квота (человек)</label>
+            <input id="c3quota" type="number" min="1" value="3">
+            <button id="c3savequota">Сохранить квоту</button>
+            <button id="c3calc">Рассчитать</button>
+        </div>
+        <div class="field">
+            <label for="c3chair">Код председателя для утверждения</label>
+            <input id="c3chair" placeholder="CH1">
+            <button id="c3apply">Утвердить решение жюри</button>
+        </div>
+        <div id="c3info" class="panel" role="status"></div>
+        <h3>Финалисты (проходной балл выделен)</h3>
+        <table id="c3finalists"></table>
+        <h3>Не прошедшие</h3>
+        <table id="c3cut"></table>
+        <div id="c3changes" class="panel"></div>
+    </section>
+
+    <section id="c4" class="screen">
+        <h2>C4. Изменения состава</h2>
+        <div class="field">
+            <label><input type="checkbox" id="c4changed"> только изменённые</label>
+            <label><input type="checkbox" id="c4decision"> только с решением</label>
+        </div>
+        <div class="field">
+            <label for="c4min">Место от</label><input id="c4min" type="number" min="1" style="width:60px">
+            <label for="c4max">до</label><input id="c4max" type="number" min="1" style="width:60px">
+            <label for="c4search">Код участника</label><input id="c4search" placeholder="U1">
+            <button id="c4apply">Применить отбор</button>
+            <button id="c4reset">Сбросить</button>
+        </div>
+        <div class="field">
+            <label for="c4code">Код отбора</label>
+            <input id="c4code" placeholder="F1">
+            <button id="c4save">Сохранить отбор под кодом</button>
+            <button id="c4load">Загрузить по коду</button>
+        </div>
+        <div id="c4info" class="panel" role="status"></div>
+        <table id="c4table"></table>
+    </section>
 
     <script>
         const API = 'http://localhost:8080';
+        const $ = id => document.getElementById(id);
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const cmdId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+        let selectedCaseId = Number(sessionStorage.getItem('c2case') || 0);
+        let cachedAppeals = [];
 
-        async function loadAppeals() {
-            const res = await fetch(`${API}/api/appeals`);
-            const appeals = await res.json();
-            renderAppeals(appeals);
+        function showMsg(text, ok) {
+            $('msg').className = ok ? 'ok' : 'err';
+            $('msg').textContent = text;
         }
 
-        function renderAppeals(appeals) {
-            const table = document.getElementById('appeals');
-            table.innerHTML = '<tr><th>ID</th><th>Дело</th><th>Тур</th><th>Запрос</th><th>Основание</th><th>Версия</th><th>Статус</th><th>Решение</th><th></th></tr>';
-            for (const a of appeals) {
+        async function api(path, opts = {}) {
+            const res = await fetch(API + path, opts);
+            const text = await res.text();
+            if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+            try { return JSON.parse(text); } catch { return text; }
+        }
+
+        function showScreen(name) {
+            if (!['c1', 'c2', 'c3', 'c4'].includes(name)) name = 'c1';
+            document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+            document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
+            if (location.hash !== '#' + name) location.hash = name;
+            if (name === 'c3') loadFinalists();
+            if (name === 'c4') loadSummary();
+        }
+
+        document.querySelectorAll('nav button').forEach(b => b.onclick = () => showScreen(b.dataset.screen));
+        window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+        async function loadAppeals() {
+            try {
+                cachedAppeals = await api('/api/appeals');
+                renderAppeals();
+            } catch (e) { showMsg('Ошибка загрузки: ' + e.message, false); }
+        }
+
+        function filteredAppeals() {
+            const q = $('c1search').value.trim().toLowerCase();
+            const st = $('c1status').value;
+            return cachedAppeals.filter(a => {
+                if (q && !String(a.case_id).toLowerCase().includes(q)) return false;
+                if (st && a.workflow_status !== st) return false;
+                return true;
+            });
+        }
+
+        function renderAppeals() {
+            const list = filteredAppeals();
+            const table = $('c1table');
+            table.innerHTML = '<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + list.length + '</th></tr>';
+            if (list.length === 0) {
+                table.innerHTML += '<tr><td colspan="7" class="muted">Нет записей: измените отбор</td></tr>';
+            }
+            for (const a of list) {
                 const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.justification}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
+                tr.innerHTML = `<td>${esc(a.case_id)}</td><td>${esc(a.round_code)}</td><td>${esc(a.request)}</td><td>${esc(a.version)}</td><td>${esc(a.workflow_status)}</td><td>${esc(a.decision)}</td>`;
                 const td = document.createElement('td');
-
-                if (a.workflow_status === 'passed_to_c' && a.decision === 'pending') {
-                    const btnA = document.createElement('button');
-                    btnA.textContent = 'Принять';
-                    btnA.onclick = () => decide(a.id, 'accepted');
-                    const btnR = document.createElement('button');
-                    btnR.textContent = 'Отклонить';
-                    btnR.onclick = () => decide(a.id, 'rejected');
-                    td.appendChild(btnA);
-                    td.appendChild(btnR);
-                }
-
+                const openBtn = document.createElement('button');
+                openBtn.textContent = 'Открыть';
+                openBtn.onclick = () => { selectedCaseId = a.id; sessionStorage.setItem('c2case', a.id); showScreen('c2'); };
+                td.appendChild(openBtn);
                 tr.appendChild(td);
                 table.appendChild(tr);
             }
         }
 
-        async function decide(id, decision) {
-            const res = await fetch(`${API}/api/appeal/${id}/decision`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ decision }),
-            });
-            const text = await res.text();
-            const msg = document.getElementById('msg');
-            msg.className = res.ok ? 'ok' : 'err';
-            msg.textContent = res.ok ? 'Сохранено: ' + text : 'Ошибка: ' + text;
-            if (res.ok) loadAppeals();
+        $('c1refresh').onclick = loadAppeals;
+        $('c1reset').onclick = () => { $('c1search').value = ''; $('c1status').value = ''; renderAppeals(); };
+        $('c1search').oninput = renderAppeals;
+        $('c1status').onchange = renderAppeals;
+
+        function c2key() { return 'c2:' + selectedCaseId; }
+        function saveC2() {
+            localStorage.setItem(c2key(), JSON.stringify({
+                m1code: $('c2m1code').value, m1verdict: $('c2m1verdict').value,
+                m2code: $('c2m2code').value, m2verdict: $('c2m2verdict').value,
+                chaircode: $('c2chaircode').value, chairverdict: $('c2chairverdict').value,
+                chairexplain: $('c2chairexplain').value,
+            }));
+        }
+        ['c2m1code', 'c2m1verdict', 'c2m2code', 'c2m2verdict', 'c2chaircode', 'c2chairverdict', 'c2chairexplain'].forEach(id => {
+            $(id).addEventListener('input', saveC2);
+            $(id).addEventListener('change', saveC2);
+        });
+
+        async function openCase() {
+            if (!selectedCaseId) return;
+            let a;
+            try {
+                const all = await api('/api/appeals');
+                a = all.find(x => x.id === selectedCaseId);
+            } catch (e) { $('c2case').textContent = 'Ошибка загрузки: ' + e.message; return; }
+            if (!a) { $('c2case').textContent = 'Дело не найдено'; return; }
+
+            $('c2form').hidden = false;
+            $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}`;
+
+            const saved = JSON.parse(localStorage.getItem(c2key()) || '{}');
+            Object.entries(saved).forEach(([k, v]) => { if ($(k)) $(k).value = v; });
+
+            $('c2result').textContent = '';
+            $('c2applyPanel').hidden = true;
+            $('c2chairPanel').hidden = true;
+
+            if (a.workflow_status !== 'passed_to_c' || a.decision !== 'pending') {
+                $('c2result').className = 'panel muted';
+                $('c2result').textContent = 'Дело не ожидает решения жюри: ' + a.workflow_status + ' / ' + a.decision;
+            }
         }
 
-        document.getElementById('refresh').onclick = loadAppeals;
+        $('c2check').onclick = () => {
+            const m1c = $('c2m1code').value.trim(), m2c = $('c2m2code').value.trim();
+            const v1 = $('c2m1verdict').value, v2 = $('c2m2verdict').value;
+            if (!m1c || !m2c || !v1 || !v2) {
+                $('c2result').className = 'panel err';
+                $('c2result').textContent = 'Заполните коды двух членов жюри и оба заключения';
+                return;
+            }
+            if (m1c === m2c) {
+                $('c2result').className = 'panel err';
+                $('c2result').textContent = 'Нужны два разных кода членов жюри';
+                return;
+            }
+            if (v1 === v2) {
+                $('c2result').className = 'panel ok';
+                $('c2result').textContent = 'Заключения совпали: ' + (v1 === 'accepted' ? 'принять' : 'отклонить');
+                $('c2chairPanel').hidden = true;
+                $('c2applyPanel').hidden = false;
+            } else {
+                $('c2result').className = 'panel err';
+                $('c2result').textContent = 'Расхождение заключений: требуется итог председателя';
+                $('c2applyPanel').hidden = true;
+                $('c2chairPanel').hidden = false;
+            }
+        };
+
+        async function sendDecision(decision, extra) {
+            try {
+                await api(`/api/appeal/${selectedCaseId}/decision`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'член жюри', 'X-Command-Id': cmdId() },
+                    body: JSON.stringify({ decision, comment: extra || '' }),
+                });
+                showMsg('Решение сохранено: ' + decision, true);
+                await openCase();
+                await loadAppeals();
+            } catch (e) { showMsg('Ошибка: ' + e.message, false); }
+        }
+
+        $('c2apply').onclick = () => {
+            saveC2();
+            sendDecision($('c2m1verdict').value);
+        };
+
+        $('c2chairapply').onclick = () => {
+            const code = $('c2chaircode').value.trim(), v = $('c2chairverdict').value;
+            if (!code || !v) {
+                $('c2result').className = 'panel err';
+                $('c2result').textContent = 'Укажите код председателя и заключение';
+                return;
+            }
+            saveC2();
+            sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value);
+        };
+
+        async function loadFinalists() {
+            try {
+                const q = await api('/api/quota');
+                if (document.activeElement !== $('c3quota')) $('c3quota').value = q.quota;
+            } catch { /* ignore */ }
+            try {
+                const list = await api('/api/finalists?quota=' + encodeURIComponent($('c3quota').value || '0'));
+                renderFinalists(list);
+            } catch (e) {
+                $('c3info').className = 'panel err';
+                $('c3info').textContent = e.message;
+                $('c3finalists').innerHTML = '';
+                $('c3cut').innerHTML = '';
+            }
+        }
+
+        function renderFinalists(list) {
+            $('c3info').className = 'panel ok';
+            $('c3info').textContent = `Протокол ${list.protocol_code} · квота ${list.quota} · проходной балл ${list.passing_score} · финалистов ${list.finalists.length}`;
+            const t = $('c3finalists');
+            t.innerHTML = '<tr><th>Код</th><th>Сумма</th><th>Место</th><th>Граница</th></tr>';
+            for (const f of list.finalists) {
+                t.innerHTML += `<tr class="${f.border ? 'border-row' : ''}"><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td><td>${f.border ? '= проходной балл' : ''}</td></tr>`;
+            }
+            const c = $('c3cut');
+            c.innerHTML = '<tr><th>Код</th><th>Сумма</th><th>Место</th></tr>';
+            if (list.cut.length === 0) c.innerHTML += '<tr><td colspan="3" class="muted">все вошли</td></tr>';
+            for (const f of list.cut) {
+                c.innerHTML += `<tr><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td></tr>`;
+            }
+        }
+
+        $('c3calc').onclick = loadFinalists;
+
+        $('c3savequota').onclick = async () => {
+            const quota = Number($('c3quota').value);
+            try {
+                await api('/api/quota', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'председатель жюри', 'X-Command-Id': cmdId() },
+                    body: JSON.stringify({ quota }),
+                });
+                showMsg('Квота сохранена: ' + quota, true);
+                loadFinalists();
+            } catch (e) { showMsg('Ошибка: ' + e.message, false); }
+        };
+
+        $('c3apply').onclick = async () => {
+            if (!$('c3chair').value.trim()) {
+                $('c3changes').className = 'panel err';
+                $('c3changes').textContent = 'Укажите код председателя';
+                return;
+            }
+            try {
+                const res = await api('/api/finalists/apply', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'председатель жюри', 'X-Command-Id': cmdId() },
+                    body: JSON.stringify({ quota: Number($('c3quota').value) || 0 }),
+                });
+                renderFinalists(res.finalists);
+                $('c3changes').className = 'panel ok';
+                $('c3changes').innerHTML = `<b>Состав утверждён (набор ${res.changes.set_id}).</b><br>Вошли: ${esc(res.changes.added.join(', ') || 'нет')}<br>Выбыли: ${esc(res.changes.removed.join(', ') || 'нет')}`;
+                showMsg('Решение жюри утверждено', true);
+            } catch (e) { showMsg('Ошибка: ' + e.message, false); }
+        };
+
+        function summaryQuery() {
+            const p = new URLSearchParams();
+            if ($('c4changed').checked) p.set('changed_only', '1');
+            if ($('c4decision').checked) p.set('with_decision', '1');
+            if ($('c4min').value) p.set('min_place', $('c4min').value);
+            if ($('c4max').value) p.set('max_place', $('c4max').value);
+            if ($('c4search').value.trim()) p.set('search', $('c4search').value.trim());
+            return p;
+        }
+
+        function criteriaFromUi() {
+            return {
+                changed_only: $('c4changed').checked,
+                with_decision: $('c4decision').checked,
+                min_place: Number($('c4min').value) || 0,
+                max_place: Number($('c4max').value) || 0,
+                search: $('c4search').value.trim(),
+            };
+        }
+
+        function renderSummary(view) {
+            $('c4info').className = 'panel ok';
+            $('c4info').textContent = `Протоколы ${view.protocol_from_code} → ${view.protocol_to_code} · снимок ${view.version_key} · строк ${view.rows.length}`;
+            const t = $('c4table');
+            t.innerHTML = '<tr><th>Код</th><th>Тур</th><th>Старый балл</th><th>Новый балл</th><th>Старая сумма</th><th>Новая сумма</th><th>Старое место</th><th>Новое место</th><th>Изменение</th><th>Решение</th></tr>';
+            for (const r of view.rows) {
+                if (!r.rounds || r.rounds.length === 0) {
+                    t.innerHTML += `<tr><td>${esc(r.participant_code)}</td><td></td><td></td><td></td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`;
+                    continue;
+                }
+                for (const rd of r.rounds) {
+                    t.innerHTML += `<tr><td>${esc(r.participant_code)}</td><td>${esc(rd.round_code)}</td><td>${esc(rd.old_points)}</td><td>${esc(rd.new_points)}</td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`;
+                }
+            }
+        }
+
+        async function loadSummary() {
+            try {
+                const view = await api('/api/summary?' + summaryQuery().toString());
+                renderSummary(view);
+            } catch (e) {
+                $('c4info').className = 'panel err';
+                $('c4info').textContent = e.message;
+                $('c4table').innerHTML = '';
+            }
+        }
+
+        $('c4apply').onclick = loadSummary;
+        $('c4reset').onclick = () => {
+            $('c4changed').checked = false;
+            $('c4decision').checked = false;
+            $('c4min').value = '';
+            $('c4max').value = '';
+            $('c4search').value = '';
+            loadSummary();
+        };
+
+        $('c4save').onclick = async () => {
+            const code = $('c4code').value.trim();
+            if (!code) { $('c4info').className = 'panel err'; $('c4info').textContent = 'Укажите код отбора'; return; }
+            try {
+                const saved = await api('/api/summary/filter', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'член жюри', 'X-Command-Id': cmdId() },
+                    body: JSON.stringify({ code, criteria: criteriaFromUi() }),
+                });
+                $('c4info').className = 'panel ok';
+                $('c4info').textContent = `Отбор ${saved.code} сохранён: снимок ${saved.version_key}, строк ${saved.rows.length}`;
+            } catch (e) { $('c4info').className = 'panel err'; $('c4info').textContent = e.message; }
+        };
+
+        $('c4load').onclick = async () => {
+            const code = $('c4code').value.trim();
+            if (!code) { $('c4info').className = 'panel err'; $('c4info').textContent = 'Укажите код отбора'; return; }
+            try {
+                const saved = await api('/api/summary/filter/' + encodeURIComponent(code));
+                renderSummary({
+                    protocol_from_code: saved.protocol_from_id,
+                    protocol_to_code: saved.protocol_to_id,
+                    version_key: saved.version_key,
+                    rows: saved.rows,
+                });
+                $('c4info').textContent = `Загружен сохранённый отбор ${saved.code}: снимок ${saved.version_key}, строк ${saved.rows.length}`;
+            } catch (e) { $('c4info').className = 'panel err'; $('c4info').textContent = e.message; }
+        };
+
         loadAppeals();
+        showScreen(location.hash.slice(1) || 'c1');
     </script>
 </body>
 
