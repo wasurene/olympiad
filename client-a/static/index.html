@@ -3,11 +3,29 @@
 
 <head>
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Личный кабинет (A)</title>
     <style>
         body {
             font-family: sans-serif;
             margin: 16px;
+            font-size: 14px;
+        }
+
+        nav {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+        }
+
+        nav button {
+            padding: 6px 10px;
+        }
+
+        nav button.active {
+            font-weight: bold;
+            text-decoration: underline;
         }
 
         table {
@@ -19,166 +37,538 @@
         th {
             border: 1px solid #999;
             padding: 4px 8px;
+            text-align: left;
         }
 
         .err {
-            color: red;
+            color: #b00000;
         }
 
         .ok {
-            color: green;
+            color: #006400;
+        }
+
+        .muted {
+            color: #555;
+        }
+
+        .field {
+            margin: 6px 0;
+        }
+
+        .screen {
+            display: none;
+        }
+
+        .screen.active {
+            display: block;
+        }
+
+        .panel {
+            border: 1px solid #bbb;
+            padding: 8px;
+            margin: 8px 0;
+        }
+
+        :focus {
+            outline: 2px solid #005fcc;
+            outline-offset: 2px;
+        }
+
+        .changed {
+            background: #fff6cc;
+        }
+
+        .bar-row {
+            margin: 4px 0;
+        }
+
+        .bar {
+            height: 18px;
+            background: #4a7;
+            display: inline-block;
+            vertical-align: middle;
+        }
+
+        .bar.confirmed {
+            background: #47a;
+        }
+
+        textarea {
+            width: 100%;
+            max-width: 500px;
+            height: 50px;
         }
     </style>
 </head>
 
 <body>
-    <h1>Личный кабинет участника</h1>
+    <h1>Личный кабинет олимпиадника</h1>
 
-    <input id="code" placeholder="код участника (U1)">
-    <button id="load">Загрузить</button>
+    <div class="field">
+        <label for="acode">Мой код</label>
+        <input id="acode" placeholder="U1">
+        <button id="acodeLoad">Войти</button>
+        <span id="acodeErr" class="err" role="alert"></span>
+    </div>
 
-    <h2>Мои баллы</h2>
-    <table id="scores"></table>
-    <div id="summary"></div>
+    <nav aria-label="Экраны участника">
+        <button data-screen="a1">A1. Туры</button>
+        <button data-screen="a2">A2. Личный протокол</button>
+        <button data-screen="a3">A3. Апелляция</button>
+        <button data-screen="a4">A4. Мои решения</button>
+    </nav>
 
-    <h2>Подать апелляцию</h2>
-    <input id="rcode" placeholder="код тура (R1)">
-    <input id="proposed" type="number" placeholder="предложенный балл">
-    <input id="reason" placeholder="основание">
-    <button id="sendAppeal">Подать</button>
-    <div id="appealMsg"></div>
+    <div id="msg" role="status" aria-live="polite"></div>
 
-    <h2>Мои решения</h2>
-    <table id="appeals"></table>
-    <div id="appealVersions"></div>
+    <section id="a1" class="screen">
+        <h2>A1. Туры</h2>
+        <div id="a1offline" class="err"></div>
+        <table id="a1table"></table>
+        <div id="a1total" class="panel"></div>
+    </section>
+
+    <section id="a2" class="screen">
+        <h2>A2. Личный протокол</h2>
+        <button id="a2refresh">Обновить</button>
+        <div id="a2out" class="panel"></div>
+        <h3>Моя диаграмма результата</h3>
+        <div id="a2chart" role="img"></div>
+        <table id="a2chartTable"></table>
+    </section>
+
+    <section id="a3" class="screen">
+        <h2>A3. Апелляция</h2>
+        <div class="panel">
+            <div class="field">
+                <label for="a3round">Тур*</label>
+                <select id="a3round"></select>
+                <span id="e-a3round" class="err" role="alert"></span>
+            </div>
+            <div class="field">
+                <label for="a3proposed">Предложенный балл, баллы*</label>
+                <input id="a3proposed" type="number" min="0">
+                <span id="e-a3proposed" class="err" role="alert"></span>
+            </div>
+            <div class="field">
+                <label for="a3reason">Основание*</label>
+                <textarea id="a3reason" placeholder="не учтено задание"></textarea>
+                <span id="e-a3reason" class="err" role="alert"></span>
+            </div>
+            <button id="a3save">Сохранить черновик</button>
+            <button id="a3sendNow">Отправить сейчас</button>
+            <div id="a3status" role="status"></div>
+        </div>
+
+        <h3>Мои черновики</h3>
+        <div id="a3drafts"></div>
+    </section>
+
+    <section id="a4" class="screen">
+        <h2>A4. Мои решения</h2>
+        <button id="a4refresh">Обновить</button>
+        <div id="a4list"></div>
+        <div id="a4edit" class="panel" hidden></div>
+    </section>
 
     <script>
         const API = 'http://localhost:8080';
+        const $ = id => document.getElementById(id);
+        const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
-        async function loadAll() {
-            const code = document.getElementById('code').value.trim();
-            if (!code) return;
+        let code = localStorage.getItem('acode') || '';
+        let scoresData = null;
+        let appeals = [];
+        let cachedRounds = [];
 
-            document.getElementById('appealVersions').textContent = '';
+        $('acode').value = code;
 
-            const res = await fetch(`${API}/api/participant/${code}/scores`);
-            if (!res.ok) {
-                document.getElementById('summary').textContent = 'Ошибка: ' + await res.text();
-                return;
-            }
-            const data = await res.json();
-            renderScores(data);
-
-            const res2 = await fetch(`${API}/api/participant/${code}/appeals`);
-            const appeals = await res2.json();
-            renderAppeals(appeals);
+        function msg(text, ok) {
+            $('msg').className = ok ? 'ok' : 'err';
+            $('msg').textContent = text;
         }
 
-        function renderScores(data) {
-            const table = document.getElementById('scores');
-            table.innerHTML = '<tr><th>Тур</th><th>Балл</th><th>Редакция</th></tr>';
-            for (const s of data.scores) {
-                const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${s.round_code}</td><td>${s.value === null ? 'не внесено' : s.value}</td><td>${s.version}</td>`;
-                table.appendChild(tr);
-            }
-            const parts = [`Сумма: ${data.total}`];
-            if (data.place !== null) parts.push(`Место: ${data.place}`);
-            if (data.protocol) parts.push(`Протокол: ${data.protocol.code}`);
-            document.getElementById('summary').textContent = parts.join(' | ');
+        async function api(path, opts = {}) {
+            const res = await fetch(API + path, opts);
+            const text = await res.text();
+            if (!res.ok) throw new Error(text || ('HTTP ' + res.status));
+            try { return JSON.parse(text); } catch { return text; }
         }
 
-        function renderAppeals(appeals) {
-            const table = document.getElementById('appeals');
-            table.innerHTML = '<tr><th>ID</th><th>Дело</th><th>Тур</th><th>Запрос</th><th>Причина возврата</th><th>Версия</th><th>Статус</th><th>Решение</th><th></th></tr>';
-            for (const a of appeals) {
+        function showScreen(name) {
+            if (!['a1', 'a2', 'a3', 'a4'].includes(name)) name = 'a1';
+            document.querySelectorAll('.screen').forEach(s => s.classList.toggle('active', s.id === name));
+            document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
+            if (location.hash !== '#' + name) location.hash = name;
+            if (name === 'a4') loadAppeals();
+            if (name === 'a2') renderProtocol();
+        }
+
+        document.querySelectorAll('nav button').forEach(b => b.onclick = () => showScreen(b.dataset.screen));
+        window.addEventListener('hashchange', () => showScreen(location.hash.slice(1)));
+
+        $('acodeLoad').onclick = async () => {
+            code = $('acode').value.trim();
+            $('acodeErr').textContent = '';
+            if (!code) { $('acodeErr').textContent = 'укажите свой код'; return; }
+            try {
+                await loadScores();
+                localStorage.setItem('acode', code);
+                loadAppeals();
+            } catch (e) {
+                $('acodeErr').textContent = e.message;
+            }
+        };
+
+        async function loadScores() {
+            if (!code) throw new Error('укажите свой код');
+            scoresData = await api('/api/participant/' + encodeURIComponent(code) + '/scores');
+            $('a1offline').textContent = '';
+            renderA1();
+            renderProtocol();
+            renderChart();
+        }
+
+        function renderA1() {
+            const t = $('a1table');
+            t.innerHTML = '<tr><th>Тур</th><th>Мой балл, баллы</th><th>Редакция</th><th></th></tr>';
+            for (const s of scoresData.scores) {
                 const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${a.id}</td><td>${a.case_id}</td><td>${a.round_code}</td><td>${a.request}</td><td>${a.return_reason || ''}</td><td>${a.version}</td><td>${a.workflow_status}</td><td>${a.decision}</td>`;
+                tr.innerHTML = `<td>${esc(s.round_code)}</td><td>${s.value === null ? 'ещё не внесено' : esc(s.value)}</td><td>${s.version || '—'}</td>`;
                 const td = document.createElement('td');
+                if (s.value !== null) {
+                    const b = document.createElement('button');
+                    b.textContent = 'Апелляция';
+                    b.onclick = () => {
+                        $('a3round').value = s.round_code;
+                        $('a3proposed').value = '';
+                        $('a3reason').value = '';
+                        showScreen('a3');
+                    };
+                    td.appendChild(b);
+                }
+                tr.appendChild(td);
+                t.appendChild(tr);
+            }
+            $('a1total').textContent = 'Сумма: ' + scoresData.total + ' баллов';
+        }
 
-                const btnRevs = document.createElement('button');
-                btnRevs.textContent = 'Версии';
-                btnRevs.onclick = () => loadRevisions(a.id);
-                td.appendChild(btnRevs);
+        function renderProtocol() {
+            if (!scoresData) return;
+            const p = scoresData.protocol;
+            const editions = scoresData.scores.map(s => s.version).filter(v => v);
+            let html = `<div>Участник: <b>${esc(scoresData.participant.code)}</b></div>`;
+            html += `<div>Действующая сумма: <b>${esc(scoresData.total)}</b> баллов</div>`;
+            html += `<div>Место: <b>${scoresData.place ?? 'не определено (есть несданные туры)'}</b></div>`;
+            if (p) {
+                html += `<div>Протокол: <b>${esc(p.code)}</b> · редакция протокола ${esc(p.rule_version ? 'правило V' + p.rule_version : '—')} · ${esc(p.published_at)}</div>`;
+            } else {
+                html += '<div class="muted">Протокол ещё не опубликован — показан предварительный расчёт</div>';
+            }
+            html += `<div>Редакции оценок: ${esc(editions.join(', ') || '—')}</div>`;
+            $('a2out').innerHTML = html;
+
+            const rows = [{ label: 'Подтверждённая сумма', value: scoresData.total }];
+            for (const a of appeals) {
+                if (a.decision === 'pending' && a.proposed_value >= 0) {
+                    const sc = scoresData.scores.find(s => s.round_code === a.round_code);
+                    if (sc && sc.value !== null) {
+                        rows.push({ label: `Предложено по ${a.case_id}`, value: scoresData.total - sc.value + a.proposed_value });
+                    }
+                }
+            }
+            const max = Math.max(1, ...rows.map(r => r.value));
+            $('a2chart').innerHTML = rows.map(r =>
+                `<div class="bar-row"><span style="display:inline-block;min-width:210px">${esc(r.label)}</span>` +
+                `<span class="bar ${r.label.startsWith('Подтверждённая') ? 'confirmed' : ''}" style="width:${Math.round(r.value / max * 240)}px"></span> ${esc(r.value)}</div>`
+            ).join('');
+            $('a2chart').setAttribute('aria-label', rows.map(r => r.label + ': ' + r.value + ' баллов').join('; '));
+            $('a2chartTable').innerHTML = '<tr><th>Показатель</th><th>Сумма, баллы</th></tr>' +
+                rows.map(r => `<tr><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('');
+        }
+
+        function renderChart() { renderProtocol(); }
+
+        async function loadRoundsForSelect() {
+            try {
+                const rounds = await api('/api/round');
+                cachedRounds = rounds;
+                const sel = $('a3round');
+                const cur = sel.value;
+                sel.innerHTML = rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)}</option>`).join('');
+                if (cur) sel.value = cur;
+            } catch { /* офлайн — используем баллы */ }
+            if (cachedRounds.length === 0 && scoresData) {
+                $('a3round').innerHTML = scoresData.scores.map(s => `<option value="${esc(s.round_code)}">${esc(s.round_code)}</option>`).join('');
+            }
+        }
+
+        const DRAFT_KEY = () => 'a3drafts:' + code;
+        function loadDrafts() {
+            try { return JSON.parse(localStorage.getItem(DRAFT_KEY()) || '[]'); } catch { return []; }
+        }
+        function saveDrafts(list) { localStorage.setItem(DRAFT_KEY(), JSON.stringify(list)); }
+
+        function renderDrafts() {
+            const list = loadDrafts();
+            const box = $('a3drafts');
+            if (list.length === 0) { box.innerHTML = '<span class="muted">Черновиков нет</span>'; return; }
+            box.innerHTML = '';
+            for (const d of list) {
+                const div = document.createElement('div');
+                div.className = 'panel';
+                div.innerHTML = `<b>${esc(d.round)}</b> · предложенный балл ${esc(d.proposed)} · основание: ${esc(d.reason)} <span class="muted">(${esc(d.status || 'черновик')})</span>`;
+                const btnSend = document.createElement('button');
+                btnSend.textContent = 'Отправить';
+                btnSend.onclick = () => sendDraft(d.commandId);
+                const btnDel = document.createElement('button');
+                btnDel.textContent = 'Удалить';
+                btnDel.onclick = () => {
+                    saveDrafts(loadDrafts().filter(x => x.commandId !== d.commandId));
+                    renderDrafts();
+                };
+                div.appendChild(btnSend);
+                div.appendChild(btnDel);
+                box.appendChild(div);
+            }
+        }
+
+        function currentDraftFromForm() {
+            return {
+                commandId: uuid(),
+                round: $('a3round').value,
+                proposed: $('a3proposed').value,
+                reason: $('a3reason').value.trim(),
+                status: 'черновик',
+                created: new Date().toISOString(),
+            };
+        }
+
+        function validateDraft(d) {
+            ['a3round', 'a3proposed', 'a3reason'].forEach(id => $('e-' + id).textContent = '');
+            let ok = true;
+            if (!d.round) { $('e-a3round').textContent = 'выберите тур'; ok = false; }
+            if (d.proposed === '' || !Number.isInteger(Number(d.proposed)) || Number(d.proposed) < 0) {
+                $('e-a3proposed').textContent = 'целое число не меньше 0'; ok = false;
+            }
+            if (!d.reason) { $('e-a3reason').textContent = 'укажите основание'; ok = false; }
+            return ok;
+        }
+
+        $('a3save').onclick = () => {
+            const d = currentDraftFromForm();
+            if (!validateDraft(d)) return;
+            const list = loadDrafts();
+            list.push(d);
+            saveDrafts(list);
+            renderDrafts();
+            $('a3status').className = 'ok';
+            $('a3status').textContent = 'Черновик сохранён локально (код команды ' + d.commandId + ')';
+        };
+
+        $('a3sendNow').onclick = () => {
+            const d = currentDraftFromForm();
+            if (!validateDraft(d)) return;
+            const list = loadDrafts();
+            list.push(d);
+            saveDrafts(list);
+            sendDraft(d.commandId);
+        };
+
+        async function sendDraft(commandId) {
+            const list = loadDrafts();
+            const d = list.find(x => x.commandId === commandId);
+            if (!d) return;
+            try {
+                const res = await api('/api/appeal', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'участник', 'X-Command-Id': d.commandId },
+                    body: JSON.stringify({
+                        participant_code: code,
+                        round_code: d.round,
+                        proposed_value: Number(d.proposed),
+                        reason: d.reason,
+                    }),
+                });
+                d.status = 'отправлено: дело ' + (res.case_id || '') + ', версия ' + (res.version || 1);
+                saveDrafts(loadDrafts().filter(x => x.commandId !== commandId));
+                $('a3status').className = 'ok';
+                $('a3status').textContent = 'Отправлено: ' + JSON.stringify(res);
+                $('a3proposed').value = '';
+                $('a3reason').value = '';
+                renderDrafts();
+                loadAppeals();
+            } catch (e) {
+                d.status = 'не отправлено: ' + e.message;
+                const cur = loadDrafts().map(x => x.commandId === commandId ? d : x);
+                saveDrafts(cur);
+                $('a3status').className = 'err';
+                $('a3status').textContent = d.status + '. Черновик сохранён — повторите отправку после восстановления связи';
+                renderDrafts();
+            }
+        }
+
+        async function loadAppeals() {
+            if (!code) return;
+            try {
+                appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals');
+                renderAppeals();
+                renderProtocol();
+            } catch (e) {
+                $('a4list').innerHTML = `<div class="panel err">Ошибка: ${esc(e.message)}</div>`;
+            }
+        }
+
+        function renderAppeals() {
+            const box = $('a4list');
+            if (appeals.length === 0) { box.innerHTML = '<div class="muted">Апелляций пока нет</div>'; return; }
+            box.innerHTML = '';
+            for (const a of appeals) {
+                const div = document.createElement('div');
+                div.className = 'panel';
+                div.innerHTML = `<b>${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}` +
+                    (a.return_reason ? ` · <span class="err">причина возврата: ${esc(a.return_reason)}</span>` : '') +
+                    (a.decided_at ? ` · решено ${esc(a.decided_at)}` : '') +
+                    (a.workflow_status === 'confirmed' && a.decision === 'accepted' ? ` · <span class="ok">балл изменён, новая редакция применена</span>` : '');
 
                 if (a.workflow_status === 'returned') {
-                    const btnFix = document.createElement('button');
-                    btnFix.textContent = 'Исправить';
-                    btnFix.onclick = async () => {
-                        const val = prompt('Новый предложенный балл:');
-                        if (val === null) return;
-                        const reason = prompt('Новое основание:');
-                        if (reason === null) return;
-                        const r = await fetch(`${API}/api/appeal/${a.id}/revise`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ proposed_value: Number(val), reason }),
-                        });
-                        const t = await r.text();
-                        document.getElementById('appealMsg').textContent = r.ok ? 'Исправлено: ' + t : 'Ошибка: ' + t;
-                        if (r.ok) loadAll();
-                    };
-                    td.appendChild(btnFix);
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Исправить';
+                    btn.onclick = () => openRevise(a);
+                    div.appendChild(btn);
                 }
-
-                if (a.workflow_status === 'new' || a.workflow_status === 'returned') {
-                    const btnDel = document.createElement('button');
-                    btnDel.textContent = 'Отозвать';
-                    btnDel.onclick = async () => {
-                        await fetch(`${API}/api/appeal/${a.id}`, { method: 'DELETE' });
-                        loadAll();
-                    };
-                    td.appendChild(btnDel);
+                if ((a.workflow_status === 'new' || a.workflow_status === 'returned') && a.decision === 'pending') {
+                    const btn = document.createElement('button');
+                    btn.textContent = 'Отозвать';
+                    btn.onclick = () => withdrawAppeal(a.id);
+                    div.appendChild(btn);
                 }
+                const btnV = document.createElement('button');
+                btnV.textContent = 'Версии';
+                btnV.onclick = () => showRevisions(a, div);
+                div.appendChild(btnV);
 
-                tr.appendChild(td);
-                table.appendChild(tr);
+                if (a.workflow_status === 'returned') {
+                    const btnCmp = document.createElement('button');
+                    btnCmp.textContent = 'Сравнить редакции';
+                    btnCmp.onclick = () => compareRevisions(a, div);
+                    div.appendChild(btnCmp);
+                }
+                box.appendChild(div);
             }
         }
 
-        async function loadRevisions(appealId) {
-            const out = document.getElementById('appealVersions');
-            const res = await fetch(`${API}/api/appeal/${appealId}/revisions`);
-            if (!res.ok) {
-                out.className = 'err';
-                out.textContent = 'Ошибка: ' + await res.text();
-                return;
-            }
-            const revs = await res.json();
-            out.className = 'ok';
-            out.textContent = '';
-            if (!revs || revs.length === 0) {
-                out.textContent = `Дело ${appealId}: прошлых редакций нет`;
-                return;
-            }
-            for (const r of revs) {
-                const line = document.createElement('div');
-                line.textContent = `Дело ${appealId}, версия ${r.version}: ${r.request}; основание: ${r.justification || '—'}; причина возврата: ${r.return_reason || '—'}`;
-                out.appendChild(line);
-            }
+        async function withdrawAppeal(id) {
+            try {
+                await api('/api/appeal/' + id, {
+                    method: 'DELETE',
+                    headers: { 'X-Profile': 'участник', 'X-Command-Id': uuid() },
+                });
+                msg('Апелляция отозвана', true);
+                loadAppeals();
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
         }
 
-        document.getElementById('load').onclick = loadAll;
+        function openRevise(a) {
+            const panel = $('a4edit');
+            panel.hidden = false;
+            panel.innerHTML = `<h3>Исправление ${esc(a.case_id)}</h3>
+                <div class="field"><label for="revProposed">Предложенный балл, баллы</label>
+                <input id="revProposed" type="number" min="0" value="${a.proposed_value >= 0 ? a.proposed_value : ''}"></div>
+                <div class="field"><label for="revReason">Основание</label>
+                <textarea id="revReason">${esc(a.justification)}</textarea></div>
+                <div class="muted">Прошлый запрос: ${esc(a.request)} · причина возврата: ${esc(a.return_reason)}</div>
+                <button id="revSend">Отправить исправление</button>
+                <div id="revMsg"></div>`;
 
-        document.getElementById('sendAppeal').onclick = async () => {
-            const code = document.getElementById('code').value.trim();
-            const body = {
-                participant_code: code,
-                round_code: document.getElementById('rcode').value.trim(),
-                proposed_value: Number(document.getElementById('proposed').value),
-                reason: document.getElementById('reason').value.trim(),
+            const cmdKey = 'arevise:' + a.id + ':' + a.version;
+            if (!localStorage.getItem(cmdKey)) localStorage.setItem(cmdKey, uuid());
+
+            $('revSend').onclick = async () => {
+                const proposed = $('revProposed').value;
+                const reason = $('revReason').value.trim();
+                if (proposed === '' || !Number.isInteger(Number(proposed)) || Number(proposed) < 0 || !reason) {
+                    $('revMsg').className = 'err';
+                    $('revMsg').textContent = 'Укажите балл (целое ≥ 0) и основание';
+                    return;
+                }
+                $('revSend').disabled = true;
+                try {
+                    await api('/api/appeal/' + a.id + '/revise', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'X-Profile': 'участник', 'X-Command-Id': localStorage.getItem(cmdKey) },
+                        body: JSON.stringify({ proposed_value: Number(proposed), reason }),
+                    });
+                    localStorage.removeItem(cmdKey);
+                    $('revMsg').className = 'ok';
+                    $('revMsg').textContent = 'Исправление отправлено как новая редакция';
+                    panel.hidden = true;
+                    msg('Исправление отправлено', true);
+                    loadAppeals();
+                } catch (e) {
+                    $('revMsg').className = 'err';
+                    $('revMsg').textContent = 'Ошибка: ' + e.message;
+                } finally {
+                    $('revSend').disabled = false;
+                }
             };
-            const res = await fetch(`${API}/api/appeal`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-            });
-            const text = await res.text();
-            const msg = document.getElementById('appealMsg');
-            msg.className = res.ok ? 'ok' : 'err';
-            msg.textContent = res.ok ? 'Создано: ' + text : 'Ошибка: ' + text;
-            if (res.ok) loadAll();
-        };
+        }
+
+        async function showRevisions(a, container) {
+            try {
+                const revs = await api('/api/appeal/' + a.id + '/revisions');
+                let t = '<table><tr><th>Версия</th><th>Запрос</th><th>Основание</th><th>Причина возврата</th><th>Сохранено</th></tr>';
+                if (revs.length === 0) t += '<tr><td colspan="5" class="muted">Прошлых редакций нет</td></tr>';
+                for (const r of revs) {
+                    t += `<tr><td>${esc(r.version)}</td><td>${esc(r.request)}</td><td>${esc(r.justification)}</td><td>${esc(r.return_reason)}</td><td>${esc(r.saved_at)}</td></tr>`;
+                }
+                t += '</table>';
+                const old = container.querySelector('.revbox');
+                if (old) old.remove();
+                const div = document.createElement('div');
+                div.className = 'revbox';
+                div.innerHTML = t;
+                container.appendChild(div);
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        }
+
+        async function compareRevisions(a, container) {
+            try {
+                const revs = await api('/api/appeal/' + a.id + '/revisions');
+                const prev = revs.length ? revs[revs.length - 1] : null;
+                const old = container.querySelector('.cmpbox');
+                if (old) old.remove();
+                const div = document.createElement('div');
+                div.className = 'cmpbox';
+                if (!prev) {
+                    div.innerHTML = '<span class="muted">Нет прошлой редакции для сравнения</span>';
+                } else {
+                    const curProposed = a.proposed_value >= 0 ? String(a.proposed_value) : a.request;
+                    const oldProp = prev.request;
+                    const propChanged = oldProp !== ('предложенный балл: ' + a.proposed_value) && oldProp !== curProposed;
+                    const reasonChanged = (prev.justification || '') !== (a.justification || '');
+                    div.innerHTML = `<table>
+                        <tr><th>Поле</th><th>Было (версия ${esc(prev.version)})</th><th>Стало (версия ${esc(a.version)})</th></tr>
+                        <tr class="${propChanged ? 'changed' : ''}"><td>Запрос</td><td>${esc(prev.request)}</td><td>${esc(a.request)}</td></tr>
+                        <tr class="${reasonChanged ? 'changed' : ''}"><td>Основание</td><td>${esc(prev.justification)}</td><td>${esc(a.justification)}</td></tr>
+                    </table>`;
+                }
+                container.appendChild(div);
+            } catch (e) { msg('Ошибка: ' + e.message, false); }
+        }
+
+        $('a2refresh').onclick = () => { loadScores().catch(e => msg('Ошибка: ' + e.message, false)); loadAppeals(); };
+        $('a4refresh').onclick = loadAppeals;
+
+        (async () => {
+            renderDrafts();
+            await loadRoundsForSelect();
+            if (code) {
+                loadScores().then(loadAppeals).catch(e => { $('a1offline').textContent = 'Нет связи с сервисом: ' + e.message + '. Черновики сохранены локально.'; });
+            }
+            showScreen(location.hash.slice(1) || 'a1');
+        })();
     </script>
 </body>
 
