@@ -6,54 +6,179 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Личный кабинет (A)</title>
     <style>
+        :root {
+            --bg: #f7f8fa;
+            --surface: #ffffff;
+            --line: #c9d0d8;
+            --text: #1c2430;
+            --muted: #5b6673;
+            --accent: #1f5fbf;
+            --accent-bg: #e8f0fc;
+            --ok: #0b6b2e;
+            --ok-bg: #e6f4ea;
+            --err: #a31515;
+            --err-bg: #fdeaea;
+            --warn-bg: #fff6cc;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
         body {
-            font-family: sans-serif;
-            margin: 16px;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 16px;
             font-size: 14px;
+            line-height: 1.45;
+            color: var(--text);
+            background: var(--bg);
+        }
+
+        h1 {
+            font-size: 22px;
+            margin: 0 0 12px;
+        }
+
+        h2 {
+            font-size: 18px;
+            margin: 0 0 10px;
+        }
+
+        h3 {
+            font-size: 15px;
+            margin: 12px 0 6px;
         }
 
         nav {
             display: flex;
-            gap: 8px;
-            margin-bottom: 12px;
+            gap: 6px;
+            margin: 10px 0 14px;
             flex-wrap: wrap;
+            border-bottom: 1px solid var(--line);
+            padding-bottom: 8px;
+        }
+
+        button {
+            font: inherit;
+            padding: 6px 12px;
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            background: var(--surface);
+            color: var(--text);
+            cursor: pointer;
+            margin: 2px 4px 2px 0;
+        }
+
+        button:hover {
+            border-color: var(--accent);
+        }
+
+        button:disabled {
+            opacity: 0.55;
+            cursor: default;
         }
 
         nav button {
-            padding: 6px 10px;
+            border-bottom-width: 2px;
         }
 
         nav button.active {
-            font-weight: bold;
-            text-decoration: underline;
+            border-color: var(--accent);
+            background: var(--accent-bg);
+            font-weight: 600;
+        }
+
+        input,
+        select,
+        textarea {
+            font: inherit;
+            padding: 4px 8px;
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            background: var(--surface);
+            color: var(--text);
+            max-width: 100%;
+        }
+
+        textarea {
+            width: 100%;
+            max-width: 520px;
+            height: 56px;
+        }
+
+        :focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .field {
+            margin: 8px 0;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin: 10px 0;
         }
 
         table {
             border-collapse: collapse;
             margin: 8px 0;
+            background: var(--surface);
+            width: auto;
+            max-width: 100%;
+            display: block;
+            overflow-x: auto;
+            border-radius: 4px;
         }
 
         td,
         th {
-            border: 1px solid #999;
-            padding: 4px 8px;
+            border: 1px solid var(--line);
+            padding: 5px 9px;
             text-align: left;
+            vertical-align: top;
+            white-space: nowrap;
+        }
+
+        th {
+            background: #eef1f5;
+            font-weight: 600;
+        }
+
+        tbody tr:nth-child(even) td {
+            background: #fafbfc;
         }
 
         .err {
-            color: #b00000;
+            color: var(--err);
+            background: var(--err-bg);
+            padding: 4px 8px;
+            border-radius: 4px;
         }
 
         .ok {
-            color: #006400;
+            color: var(--ok);
+            background: var(--ok-bg);
+            padding: 4px 8px;
+            border-radius: 4px;
         }
 
         .muted {
-            color: #555;
+            color: var(--muted);
         }
 
-        .field {
-            margin: 6px 0;
+        .err:empty,
+        .ok:empty,
+        .muted:empty {
+            display: none;
         }
 
         .screen {
@@ -64,19 +189,21 @@
             display: block;
         }
 
-        .panel {
-            border: 1px solid #bbb;
-            padding: 8px;
-            margin: 8px 0;
+        .selected td {
+            background: var(--accent-bg) !important;
         }
 
-        :focus {
-            outline: 2px solid #005fcc;
-            outline-offset: 2px;
+        .border-row td {
+            background: var(--warn-bg) !important;
         }
 
+        .changed td,
         .changed {
-            background: #fff6cc;
+            background: var(--warn-bg) !important;
+        }
+
+        .inline-err {
+            margin-left: 6px;
         }
 
         .bar-row {
@@ -85,19 +212,43 @@
 
         .bar {
             height: 18px;
-            background: #4a7;
+            background: #3b9a6a;
             display: inline-block;
             vertical-align: middle;
+            border-radius: 2px;
         }
 
         .bar.confirmed {
-            background: #47a;
+            background: #3a6fc4;
         }
 
-        textarea {
-            width: 100%;
-            max-width: 500px;
-            height: 50px;
+        #msg {
+            margin: 6px 0;
+            min-height: 20px;
+        }
+
+        @media (max-width: 1100px) {
+            body {
+                padding: 10px;
+                font-size: 13px;
+            }
+
+            h1 {
+                font-size: 19px;
+            }
+
+            h2 {
+                font-size: 16px;
+            }
+
+            button {
+                padding: 5px 9px;
+            }
+
+            td,
+            th {
+                padding: 4px 6px;
+            }
         }
     </style>
 </head>
@@ -223,6 +374,7 @@
 
         async function loadScores() {
             if (!code) throw new Error('укажите свой код');
+            $('a1total').textContent = 'Загрузка…';
             scoresData = await api('/api/participant/' + encodeURIComponent(code) + '/scores');
             $('a1offline').textContent = '';
             renderA1();
@@ -430,6 +582,7 @@
                 if (a.workflow_status === 'returned') {
                     const btn = document.createElement('button');
                     btn.textContent = 'Исправить';
+                    btn.dataset.caseId = a.id;
                     btn.onclick = () => openRevise(a);
                     div.appendChild(btn);
                 }
@@ -554,6 +707,16 @@
 
         $('a2refresh').onclick = () => { loadScores().catch(e => msg('Ошибка: ' + e.message, false)); loadAppeals(); };
         $('a4refresh').onclick = loadAppeals;
+
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            const panel = $('a4edit');
+            if (panel && !panel.hidden) {
+                panel.hidden = true;
+                const trigger = document.querySelector('#a4list button');
+                if (trigger) trigger.focus();
+            }
+        });
 
         (async () => {
             renderDrafts();

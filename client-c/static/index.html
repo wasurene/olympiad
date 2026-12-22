@@ -6,59 +6,182 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Жюри (C)</title>
     <style>
+        :root {
+            --bg: #f7f8fa;
+            --surface: #ffffff;
+            --line: #c9d0d8;
+            --text: #1c2430;
+            --muted: #5b6673;
+            --accent: #1f5fbf;
+            --accent-bg: #e8f0fc;
+            --ok: #0b6b2e;
+            --ok-bg: #e6f4ea;
+            --err: #a31515;
+            --err-bg: #fdeaea;
+            --warn-bg: #fff6cc;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
         body {
-            font-family: sans-serif;
-            margin: 16px;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 16px;
             font-size: 14px;
+            line-height: 1.45;
+            color: var(--text);
+            background: var(--bg);
+        }
+
+        h1 {
+            font-size: 22px;
+            margin: 0 0 12px;
+        }
+
+        h2 {
+            font-size: 18px;
+            margin: 0 0 10px;
+        }
+
+        h3 {
+            font-size: 15px;
+            margin: 12px 0 6px;
         }
 
         nav {
             display: flex;
-            gap: 8px;
-            margin-bottom: 12px;
+            gap: 6px;
+            margin: 10px 0 14px;
             flex-wrap: wrap;
+            border-bottom: 1px solid var(--line);
+            padding-bottom: 8px;
+        }
+
+        button {
+            font: inherit;
+            padding: 6px 12px;
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            background: var(--surface);
+            color: var(--text);
+            cursor: pointer;
+            margin: 2px 4px 2px 0;
+        }
+
+        button:hover {
+            border-color: var(--accent);
+        }
+
+        button:disabled {
+            opacity: 0.55;
+            cursor: default;
         }
 
         nav button {
-            padding: 6px 10px;
+            border-bottom-width: 2px;
         }
 
         nav button.active {
-            font-weight: bold;
-            text-decoration: underline;
+            border-color: var(--accent);
+            background: var(--accent-bg);
+            font-weight: 600;
         }
 
-        table {
-            border-collapse: collapse;
-            margin: 8px 0;
-        }
-
-        td,
-        th {
-            border: 1px solid #999;
+        input,
+        select,
+        textarea {
+            font: inherit;
             padding: 4px 8px;
-            text-align: left;
-        }
-
-        .err {
-            color: #b00000;
-        }
-
-        .ok {
-            color: #006400;
-        }
-
-        .muted {
-            color: #555;
-        }
-
-        .field {
-            margin: 6px 0;
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            background: var(--surface);
+            color: var(--text);
+            max-width: 100%;
         }
 
         label {
             display: inline-block;
             min-width: 220px;
+        }
+
+        :focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .field {
+            margin: 8px 0;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .field label {
+            min-width: auto;
+        }
+
+        .panel {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 10px 12px;
+            margin: 10px 0;
+        }
+
+        table {
+            border-collapse: collapse;
+            margin: 8px 0;
+            background: var(--surface);
+            width: auto;
+            max-width: 100%;
+            display: block;
+            overflow-x: auto;
+            border-radius: 4px;
+        }
+
+        td,
+        th {
+            border: 1px solid var(--line);
+            padding: 5px 9px;
+            text-align: left;
+            vertical-align: top;
+            white-space: nowrap;
+        }
+
+        th {
+            background: #eef1f5;
+            font-weight: 600;
+        }
+
+        tbody tr:nth-child(even) td {
+            background: #fafbfc;
+        }
+
+        .err {
+            color: var(--err);
+            background: var(--err-bg);
+            padding: 4px 8px;
+            border-radius: 4px;
+        }
+
+        .ok {
+            color: var(--ok);
+            background: var(--ok-bg);
+            padding: 4px 8px;
+            border-radius: 4px;
+        }
+
+        .muted {
+            color: var(--muted);
+        }
+
+        .err:empty,
+        .ok:empty,
+        .muted:empty {
+            display: none;
         }
 
         .screen {
@@ -69,19 +192,37 @@
             display: block;
         }
 
-        :focus {
-            outline: 2px solid #005fcc;
-            outline-offset: 2px;
+        .border-row td {
+            background: var(--warn-bg) !important;
         }
 
-        .border-row {
-            background: #fff6cc;
+        #msg {
+            margin: 6px 0;
+            min-height: 20px;
         }
 
-        .panel {
-            border: 1px solid #bbb;
-            padding: 8px;
-            margin: 8px 0;
+        @media (max-width: 1100px) {
+            body {
+                padding: 10px;
+                font-size: 13px;
+            }
+
+            h1 {
+                font-size: 19px;
+            }
+
+            h2 {
+                font-size: 16px;
+            }
+
+            button {
+                padding: 5px 9px;
+            }
+
+            td,
+            th {
+                padding: 4px 6px;
+            }
         }
     </style>
 </head>
@@ -213,8 +354,21 @@
             <button id="c4save">Сохранить отбор под кодом</button>
             <button id="c4load">Загрузить по коду</button>
         </div>
+        <div class="field">
+            <label for="c4pagesize">Строк на странице</label>
+            <select id="c4pagesize">
+                <option>50</option>
+                <option selected>100</option>
+                <option>200</option>
+            </select>
+        </div>
         <div id="c4info" class="panel" role="status"></div>
         <table id="c4table"></table>
+        <div class="field">
+            <button id="c4prev">Назад</button>
+            <span id="c4pageinfo"></span>
+            <button id="c4next">Вперёд</button>
+        </div>
     </section>
 
     <script>
@@ -225,6 +379,8 @@
         let selectedCaseId = Number(sessionStorage.getItem('c2case') || 0);
         let currentCaseVersion = 0;
         let cachedAppeals = [];
+        let c4Lines = [];
+        let c4Page = 1;
 
         function showMsg(text, ok) {
             $('msg').className = ok ? 'ok' : 'err';
@@ -253,6 +409,7 @@
 
         async function loadAppeals() {
             try {
+                $('c1table').innerHTML = '<tr><td class="muted">Загрузка…</td></tr>';
                 cachedAppeals = await api('/api/appeals');
                 renderAppeals();
             } catch (e) { showMsg('Ошибка загрузки: ' + e.message, false); }
@@ -271,21 +428,21 @@
         function renderAppeals() {
             const list = filteredAppeals();
             const table = $('c1table');
-            table.innerHTML = '<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + list.length + '</th></tr>';
+            const parts = ['<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + list.length + '</th></tr>'];
             if (list.length === 0) {
-                table.innerHTML += '<tr><td colspan="7" class="muted">Нет записей: измените отбор</td></tr>';
+                parts.push('<tr><td colspan="7" class="muted">Нет записей: измените отбор</td></tr>');
             }
             for (const a of list) {
-                const tr = document.createElement('tr');
-                tr.innerHTML = `<td>${esc(a.case_id)}</td><td>${esc(a.round_code)}</td><td>${esc(a.request)}</td><td>${esc(a.version)}</td><td>${esc(a.workflow_status)}</td><td>${esc(a.decision)}</td>`;
-                const td = document.createElement('td');
-                const openBtn = document.createElement('button');
-                openBtn.textContent = 'Открыть';
-                openBtn.onclick = () => { selectedCaseId = a.id; sessionStorage.setItem('c2case', a.id); showScreen('c2'); };
-                td.appendChild(openBtn);
-                tr.appendChild(td);
-                table.appendChild(tr);
+                parts.push(`<tr><td>${esc(a.case_id)}</td><td>${esc(a.round_code)}</td><td>${esc(a.request)}</td><td>${esc(a.version)}</td><td>${esc(a.workflow_status)}</td><td>${esc(a.decision)}</td><td><button data-open="${esc(a.id)}">Открыть</button></td></tr>`);
             }
+            table.innerHTML = parts.join('');
+            table.querySelectorAll('button[data-open]').forEach(btn => {
+                btn.onclick = () => {
+                    selectedCaseId = Number(btn.dataset.open);
+                    sessionStorage.setItem('c2case', selectedCaseId);
+                    showScreen('c2');
+                };
+            });
         }
 
         $('c1refresh').onclick = loadAppeals;
@@ -406,6 +563,8 @@
         };
 
         async function loadFinalists() {
+            $('c3info').className = 'panel muted';
+            $('c3info').textContent = 'Загрузка…';
             try {
                 const q = await api('/api/quota');
                 if (document.activeElement !== $('c3quota')) $('c3quota').value = q.quota;
@@ -424,17 +583,18 @@
         function renderFinalists(list) {
             $('c3info').className = 'panel ok';
             $('c3info').textContent = `Протокол ${list.protocol_code} · квота ${list.quota} · проходной балл ${list.passing_score} · финалистов ${list.finalists.length}`;
-            const t = $('c3finalists');
-            t.innerHTML = '<tr><th>Код</th><th>Сумма</th><th>Место</th><th>Граница</th></tr>';
+            const parts = ['<tr><th>Код</th><th>Сумма</th><th>Место</th><th>Граница</th></tr>'];
             for (const f of list.finalists) {
-                t.innerHTML += `<tr class="${f.border ? 'border-row' : ''}"><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td><td>${f.border ? '= проходной балл' : ''}</td></tr>`;
+                parts.push(`<tr class="${f.border ? 'border-row' : ''}"><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td><td>${f.border ? '= проходной балл' : ''}</td></tr>`);
             }
-            const c = $('c3cut');
-            c.innerHTML = '<tr><th>Код</th><th>Сумма</th><th>Место</th></tr>';
-            if (list.cut.length === 0) c.innerHTML += '<tr><td colspan="3" class="muted">все вошли</td></tr>';
+            $('c3finalists').innerHTML = parts.join('');
+
+            const cut = ['<tr><th>Код</th><th>Сумма</th><th>Место</th></tr>'];
+            if (list.cut.length === 0) cut.push('<tr><td colspan="3" class="muted">все вошли</td></tr>');
             for (const f of list.cut) {
-                c.innerHTML += `<tr><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td></tr>`;
+                cut.push(`<tr><td>${esc(f.participant_code)}</td><td>${esc(f.total)}</td><td>${esc(f.place)}</td></tr>`);
             }
+            $('c3cut').innerHTML = cut.join('');
         }
 
         $('c3calc').onclick = loadFinalists;
@@ -444,7 +604,7 @@
             try {
                 await api('/api/quota', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'председатель жюри', 'X-Command-Id': cmdId() },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'chairman', 'X-Command-Id': cmdId() },
                     body: JSON.stringify({ quota }),
                 });
                 showMsg('Квота сохранена: ' + quota, true);
@@ -461,7 +621,7 @@
             try {
                 const res = await api('/api/finalists/apply', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'председатель жюри', 'X-Command-Id': cmdId() },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'chairman', 'X-Command-Id': cmdId() },
                     body: JSON.stringify({ quota: Number($('c3quota').value) || 0 }),
                 });
                 renderFinalists(res.finalists);
@@ -492,29 +652,46 @@
         }
 
         function renderSummary(view) {
-            $('c4info').className = 'panel ok';
-            $('c4info').textContent = `Протоколы ${view.protocol_from_code} → ${view.protocol_to_code} · снимок ${view.version_key} · строк ${view.rows.length}`;
-            const t = $('c4table');
-            t.innerHTML = '<tr><th>Код</th><th>Тур</th><th>Старый балл</th><th>Новый балл</th><th>Старая сумма</th><th>Новая сумма</th><th>Старое место</th><th>Новое место</th><th>Изменение</th><th>Решение</th></tr>';
+            c4Lines = [];
             for (const r of view.rows) {
                 if (!r.rounds || r.rounds.length === 0) {
-                    t.innerHTML += `<tr><td>${esc(r.participant_code)}</td><td></td><td></td><td></td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`;
+                    c4Lines.push(`<tr><td>${esc(r.participant_code)}</td><td></td><td></td><td></td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`);
                     continue;
                 }
                 for (const rd of r.rounds) {
-                    t.innerHTML += `<tr><td>${esc(r.participant_code)}</td><td>${esc(rd.round_code)}</td><td>${esc(rd.old_points)}</td><td>${esc(rd.new_points)}</td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`;
+                    c4Lines.push(`<tr><td>${esc(r.participant_code)}</td><td>${esc(rd.round_code)}</td><td>${esc(rd.old_points)}</td><td>${esc(rd.new_points)}</td><td>${esc(r.old_total)}</td><td>${esc(r.new_total)}</td><td>${esc(r.old_place)}</td><td>${esc(r.new_place)}</td><td>${esc(r.place_delta)}</td><td>${esc(r.decision)}</td></tr>`);
                 }
             }
+            c4Page = 1;
+            $('c4info').className = 'panel ok';
+            $('c4info').textContent = `Протоколы ${view.protocol_from_code} → ${view.protocol_to_code} · снимок ${view.version_key} · строк ${c4Lines.length}`;
+            renderC4Page();
+        }
+
+        function renderC4Page() {
+            const size = Number($('c4pagesize').value) || 100;
+            const pages = Math.max(1, Math.ceil(c4Lines.length / size));
+            if (c4Page > pages) c4Page = pages;
+            if (c4Page < 1) c4Page = 1;
+            const slice = c4Lines.slice((c4Page - 1) * size, c4Page * size);
+            $('c4table').innerHTML = '<tr><th>Код</th><th>Тур</th><th>Старый балл</th><th>Новый балл</th><th>Старая сумма</th><th>Новая сумма</th><th>Старое место</th><th>Новое место</th><th>Изменение</th><th>Решение</th></tr>' + slice.join('');
+            $('c4pageinfo').textContent = ` стр. ${c4Page} из ${pages} (всего строк: ${c4Lines.length}) `;
+            $('c4prev').disabled = c4Page <= 1;
+            $('c4next').disabled = c4Page >= pages;
         }
 
         async function loadSummary() {
+            $('c4info').className = 'panel muted';
+            $('c4info').textContent = 'Загрузка…';
             try {
                 const view = await api('/api/summary?' + summaryQuery().toString());
                 renderSummary(view);
             } catch (e) {
+                c4Lines = [];
                 $('c4info').className = 'panel err';
-                $('c4info').textContent = e.message;
+                $('c4info').textContent = 'Нет связи с сервисом: ' + e.message;
                 $('c4table').innerHTML = '';
+                $('c4pageinfo').textContent = '';
             }
         }
 
@@ -527,6 +704,9 @@
             $('c4search').value = '';
             loadSummary();
         };
+        $('c4prev').onclick = () => { c4Page--; renderC4Page(); };
+        $('c4next').onclick = () => { c4Page++; renderC4Page(); };
+        $('c4pagesize').onchange = () => { c4Page = 1; renderC4Page(); };
 
         $('c4save').onclick = async () => {
             const code = $('c4code').value.trim();
@@ -556,6 +736,16 @@
                 $('c4info').textContent = `Загружен сохранённый отбор ${saved.code}: снимок ${saved.version_key}, строк ${saved.rows.length}`;
             } catch (e) { $('c4info').className = 'panel err'; $('c4info').textContent = e.message; }
         };
+
+        document.addEventListener('keydown', e => {
+            if (e.key !== 'Escape') return;
+            const chair = $('c2chairPanel');
+            if (chair && !chair.hidden) {
+                chair.hidden = true;
+                const check = $('c2check');
+                if (check) check.focus();
+            }
+        });
 
         loadAppeals();
         showScreen(location.hash.slice(1) || 'c1');
