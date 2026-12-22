@@ -293,7 +293,8 @@
         }
 
         function headers(extra) {
-            return Object.assign({ 'X-Profile': $('profile').value }, extra || {});
+            const map = { 'секретарь': 'secretary', 'председатель жюри': 'chairman' };
+            return Object.assign({ 'X-Profile': map[$('profile').value] || 'secretary' }, extra || {});
         }
 
         async function api(path, opts = {}) {

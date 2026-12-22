@@ -19,10 +19,11 @@ type queryer interface {
 }
 
 func Open(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_fk=1")
+	db, err := sql.Open("sqlite", "file:"+path+"?_fk=1&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(1)
 
 	if err := db.Ping(); err != nil {
 		return nil, err

@@ -380,7 +380,7 @@
             try {
                 const res = await api('/api/appeal', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'участник', 'X-Command-Id': d.commandId },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Command-Id': d.commandId },
                     body: JSON.stringify({
                         participant_code: code,
                         round_code: d.round,
@@ -458,7 +458,7 @@
             try {
                 await api('/api/appeal/' + id, {
                     method: 'DELETE',
-                    headers: { 'X-Profile': 'участник', 'X-Command-Id': uuid() },
+                    headers: { 'X-Profile': 'participant', 'X-Command-Id': uuid() },
                 });
                 msg('Апелляция отозвана', true);
                 loadAppeals();
@@ -492,7 +492,7 @@
                 try {
                     await api('/api/appeal/' + a.id + '/revise', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'X-Profile': 'участник', 'X-Command-Id': localStorage.getItem(cmdKey) },
+                        headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Command-Id': localStorage.getItem(cmdKey) },
                         body: JSON.stringify({ proposed_value: Number(proposed), reason, expected_version: a.version }),
                     });
                     localStorage.removeItem(cmdKey);

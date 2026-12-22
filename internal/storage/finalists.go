@@ -46,7 +46,9 @@ func SetQuota(db *sql.DB, quota int) error {
 	}
 	defer tx.Rollback()
 
-	old, _ := GetQuota(db)
+	var old int
+	_ = tx.QueryRow(`SELECT value FROM quota WHERE id = 1`).Scan(&old)
+
 	if _, err := tx.Exec(
 		`INSERT INTO quota (id, value, updated_at) VALUES (1, ?, strftime('%Y-%m-%dT%H:%M:%S+00:00','now'))
 		 ON CONFLICT(id) DO UPDATE SET value = excluded.value, updated_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now')`,

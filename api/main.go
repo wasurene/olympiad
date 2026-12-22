@@ -99,6 +99,7 @@ func newHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("POST /api/appeal/{id}/revise", reviseAppealHandler(db))
 	mux.HandleFunc("POST /api/appeal/{id}/confirm", confirmAppealHandler(db))
 	mux.HandleFunc("GET /api/appeal/{id}/revisions", getAppealRevisionsHandler(db))
+	mux.HandleFunc("POST /api/appeal/{id}/refresh-base", refreshAppealBaseHandler(db))
 	mux.HandleFunc("GET /api/quota", getQuotaHandler(db))
 	mux.HandleFunc("POST /api/quota", setQuotaHandler(db))
 	mux.HandleFunc("GET /api/finalists", finalistsHandler(db))
@@ -834,10 +835,8 @@ func importApplyHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
 			return
 		}
-		profile := r.Header.Get("X-Profile")
-		if profile == "" {
-			profile = "секретарь"
-		}
+		profile := normalizeProfile(r.Header.Get("X-Profile"))
+
 		preview, err := storage.ApplyImport(db, r.URL.Query().Get("filename"), data, profile)
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
@@ -980,7 +979,7 @@ const (
 )
 
 func requireChairman(w http.ResponseWriter, r *http.Request) bool {
-	if r.Header.Get("X-Profile") == ProfileChairman {
+	if normalizeProfile(r.Header.Get("X-Profile")) == ProfileChairman {
 		return true
 	}
 	http.Error(w, "действие доступно только председателю жюри", http.StatusForbidden)
@@ -1059,7 +1058,7 @@ func idempotencyMiddleware(db *sql.DB, next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK
 		}
-		profile := r.Header.Get("X-Profile")
+		profile := normalizeProfile(r.Header.Get("X-Profile"))
 
 		if status >= 200 && status < 300 {
 			_, _ = db.Exec(
@@ -1123,4 +1122,49 @@ func writeAppealError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, err.Error(), http.StatusBadRequest)
+}
+
+func refreshAppealBaseHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.Atoi(r.PathValue("id"))
+		if err != nil {
+			http.Error(w, "некорректный id", http.StatusBadRequest)
+			return
+		}
+
+		var req struct {
+			ExpectedVersion int `json:"expected_version"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "некорректный JSON", http.StatusBadRequest)
+			return
+		}
+
+		version, scoreVersion, err := storage.RefreshAppealBase(db, id, req.ExpectedVersion)
+		if err != nil {
+			writeAppealError(w, err)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{
+			"appeal_id":          id,
+			"version":            version,
+			"base_score_version": scoreVersion,
+		})
+	}
+}
+
+func normalizeProfile(p string) string {
+	switch p {
+	case "", "secretary":
+		return ProfileSecretary
+	case "chairman":
+		return ProfileChairman
+	case "member":
+		return ProfileMember
+	case "participant":
+		return ProfileParticipant
+	}
+	return p
 }

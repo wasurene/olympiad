@@ -499,3 +499,56 @@ func DeleteAppeal(db *sql.DB, appealID int) error {
 	}
 	return nil
 }
+
+func RefreshAppealBase(db *sql.DB, appealID int, expectedVersion int) (int, int, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+
+	if err := checkExpectedVersion(tx, appealID, expectedVersion); err != nil {
+		return 0, 0, err
+	}
+
+	var version int
+	var scoreID int
+	if err := tx.QueryRow(`SELECT version, score_id FROM appeal WHERE id = ?`, appealID).Scan(&version, &scoreID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, errors.New("апелляция не найдена")
+		}
+		return 0, 0, err
+	}
+
+	var participantID, roundID int
+	if err := tx.QueryRow(`SELECT participant_id, round_id FROM score WHERE id = ?`, scoreID).Scan(&participantID, &roundID); err != nil {
+		return 0, 0, err
+	}
+
+	var curScoreVersion int
+	if err := tx.QueryRow(
+		`SELECT COALESCE(MAX(version), 0) FROM score WHERE participant_id = ? AND round_id = ?`,
+		participantID, roundID,
+	).Scan(&curScoreVersion); err != nil {
+		return 0, 0, err
+	}
+
+	newVersion := version + 1
+	if _, err := tx.Exec(
+		`UPDATE appeal SET version = ?, base_score_version = ? WHERE id = ?`,
+		newVersion, curScoreVersion, appealID,
+	); err != nil {
+		return 0, 0, err
+	}
+
+	if err := AddHistory(tx, "член жюри", "appeal", appealID,
+		fmt.Sprintf("версия %d, основание — редакция оценки %d", version, curScoreVersion),
+		fmt.Sprintf("версия %d, основание обновлено на редакцию оценки %d", newVersion, curScoreVersion)); err != nil {
+		return 0, 0, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return newVersion, curScoreVersion, nil
+}

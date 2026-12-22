@@ -146,6 +146,9 @@
             <div id="c2applyPanel" hidden>
                 <button id="c2apply">Применить решение жюри</button>
             </div>
+            <div id="c2basePanel" class="panel" hidden>
+                <button id="c2refreshBase">Обновить основание (оценка изменена)</button>
+            </div>
 
             <div id="c2chairPanel" class="panel" hidden>
                 <h3>Расхождение: итог председателя</h3>
@@ -323,6 +326,7 @@
             $('c2result').textContent = '';
             $('c2applyPanel').hidden = true;
             $('c2chairPanel').hidden = true;
+            $('c2basePanel').hidden = true;
 
             if (a.workflow_status !== 'passed_to_c' || a.decision !== 'pending') {
                 $('c2result').className = 'panel muted';
@@ -360,13 +364,16 @@
             try {
                 await api(`/api/appeal/${selectedCaseId}/decision`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'член жюри', 'X-Command-Id': cmdId() },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'member', 'X-Command-Id': cmdId() },
                     body: JSON.stringify({ decision, comment: extra || '', expected_version: version }),
                 });
                 showMsg('Решение сохранено: ' + decision, true);
                 await openCase();
                 await loadAppeals();
-            } catch (e) { showMsg('Ошибка: ' + e.message + ' — обновите основание и решите заново', false); }
+            } catch (e) {
+                showMsg('Ошибка: ' + e.message + ' — обновите основание и решите заново', false);
+                if (String(e.message).includes('основание устарело')) $('c2basePanel').hidden = false;
+            }
         }
 
         $('c2apply').onclick = () => {
@@ -383,6 +390,19 @@
             }
             saveC2();
             sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value, currentCaseVersion);
+        };
+
+        $('c2refreshBase').onclick = async () => {
+            try {
+                await api(`/api/appeal/${selectedCaseId}/refresh-base`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'member', 'X-Command-Id': cmdId() },
+                    body: JSON.stringify({ expected_version: currentCaseVersion }),
+                });
+                showMsg('Основание обновлено — решите заново', true);
+                await openCase();
+                await loadAppeals();
+            } catch (e) { showMsg('Ошибка: ' + e.message, false); }
         };
 
         async function loadFinalists() {
@@ -514,7 +534,7 @@
             try {
                 const saved = await api('/api/summary/filter', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'член жюри', 'X-Command-Id': cmdId() },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'member', 'X-Command-Id': cmdId() },
                     body: JSON.stringify({ code, criteria: criteriaFromUi() }),
                 });
                 $('c4info').className = 'panel ok';
