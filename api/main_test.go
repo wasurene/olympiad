@@ -486,3 +486,118 @@ func TestFinalistsApplyTwiceRejected(t *testing.T) {
 		t.Fatalf("повторное утверждение должно отклоняться: %d %s", code, body)
 	}
 }
+
+func TestImportRoundFilter(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	code, body := request(t, srv, "POST", "/api/round", map[string]any{"code": "R2", "order_num": 2, "max_points": 10}, jsonHdr(nil))
+	if code != 201 {
+		t.Fatalf("round R2: %d %s", code, body)
+	}
+	csv := "person;round;points\nU1;R1;8\nU2;R1;10\nU2;R2;3\n"
+	chair := map[string]string{"Content-Type": "text/csv", "X-Profile": "chairman"}
+
+	code, body = request(t, srv, "POST", "/api/import/scores/preview?filename=input.csv&round=R1", []byte(csv), chair)
+	if code != 200 || !strings.Contains(body, `"can_apply":false`) || !strings.Contains(body, "не совпадает с выбранным") {
+		t.Fatalf("предпросмотр с ограничением тура: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/import/scores?filename=input.csv&round=R1", []byte(csv), chair)
+	if code != 400 {
+		t.Fatalf("импорт с чужим туром должен отклоняться: %d %s", code, body)
+	}
+	if totalOf(t, srv, "U1") != 0 {
+		t.Fatal("после отклонённого импорта баллы попали в базу")
+	}
+
+	code, body = request(t, srv, "POST", "/api/import/scores?filename=input.csv", []byte(csv), chair)
+	if code != 200 || !strings.Contains(body, `"accepted":3`) {
+		t.Fatalf("импорт без ограничения тура: %d %s", code, body)
+	}
+}
+
+func TestJuryOpinions(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	setScore(t, srv, "U2", 5)
+	setScore(t, srv, "U3", 1)
+	publish(t, srv)
+
+	id := createAppeal(t, srv, "U1", 9, nil)
+	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/review", map[string]any{"action": "pass", "expected_version": 1}, jsonHdr(nil))
+	member := jsonHdr(map[string]string{"X-Profile": "member"})
+
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions": []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "rejected"}},
+	}, member)
+	if code != 400 || !strings.Contains(body, "председател") {
+		t.Fatalf("расхождение без председателя должно отклоняться: %d %s", code, body)
+	}
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions":   []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "rejected"}},
+		"chair_code": "J1",
+	}, member)
+	if code != 400 {
+		t.Fatalf("председатель с кодом члена жюри недопустим: %d %s", code, body)
+	}
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions":   []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "rejected"}},
+		"chair_code": "CH1",
+	}, member)
+	if code != 200 {
+		t.Fatalf("итог председателя должен приниматься: %d %s", code, body)
+	}
+
+	_, appealsBody := request(t, srv, "GET", "/api/appeals", nil, nil)
+	if !strings.Contains(appealsBody, `"jury1_code":"J1"`) || !strings.Contains(appealsBody, `"jury2_verdict":"rejected"`) || !strings.Contains(appealsBody, `"chair_code":"CH1"`) {
+		t.Fatalf("заключения не сохранены: %s", appealsBody)
+	}
+}
+
+func TestCompareFinalistSets(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 10)
+	setScore(t, srv, "U2", 9)
+	setScore(t, srv, "U3", 8)
+	publish(t, srv)
+	chair := map[string]string{"X-Profile": "chairman"}
+
+	code, body := request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 2}, jsonHdr(chair))
+	if code != 200 {
+		t.Fatalf("первый набор: %d %s", code, body)
+	}
+
+	setScore(t, srv, "U3", 9)
+	publish(t, srv)
+	request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 1}, jsonHdr(chair))
+
+	code, body = request(t, srv, "GET", "/api/finalists/compare", nil, nil)
+	if code != 200 {
+		t.Fatalf("сравнение наборов: %d %s", code, body)
+	}
+	var diff struct {
+		Added   []string `json:"added"`
+		Removed []string `json:"removed"`
+	}
+	_ = json.Unmarshal([]byte(body), &diff)
+	hasAdded, hasRemoved := false, false
+	for _, c := range diff.Added {
+		if c == "U3" {
+			hasAdded = true
+		}
+	}
+	for _, c := range diff.Removed {
+		if c == "U2" {
+			hasRemoved = true
+		}
+	}
+	if !hasAdded || !hasRemoved {
+		t.Fatalf("ожидали вошёл U3 и выбыл U2: %s", body)
+	}
+}

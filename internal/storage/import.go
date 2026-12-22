@@ -44,7 +44,7 @@ type ImportLogRow struct {
 	CreatedAt string `json:"created_at"`
 }
 
-func PreviewImport(q queryer, filename string, data []byte) ImportPreview {
+func PreviewImport(q queryer, filename string, data []byte, roundFilter string) ImportPreview {
 	if filename == "" {
 		filename = "input.csv"
 	}
@@ -111,6 +111,12 @@ func PreviewImport(q queryer, filename string, data []byte) ImportPreview {
 		}
 		if rec[1] == "" {
 			row.Status, row.Field, row.Message = "error", "round", "пустое значение"
+			p.Rows = append(p.Rows, row)
+			continue
+		}
+		if roundFilter != "" && rec[1] != roundFilter {
+			row.Status, row.Field, row.Message = "error", "round",
+				fmt.Sprintf("тур %s не совпадает с выбранным %s", rec[1], roundFilter)
 			p.Rows = append(p.Rows, row)
 			continue
 		}
@@ -225,7 +231,7 @@ func PreviewImport(q queryer, filename string, data []byte) ImportPreview {
 	return p
 }
 
-func ApplyImport(db *sql.DB, filename string, data []byte, profile string) (ImportPreview, error) {
+func ApplyImport(db *sql.DB, filename string, data []byte, profile string, roundFilter string) (ImportPreview, error) {
 	if profile == "" {
 		profile = "секретарь"
 	}
@@ -236,7 +242,7 @@ func ApplyImport(db *sql.DB, filename string, data []byte, profile string) (Impo
 	}
 	defer tx.Rollback()
 
-	p := PreviewImport(tx, filename, data)
+	p := PreviewImport(tx, filename, data, roundFilter)
 	if !p.CanApply {
 		tx.Rollback()
 		reason := p.Reason

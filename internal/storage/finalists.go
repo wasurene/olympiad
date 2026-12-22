@@ -239,3 +239,133 @@ func ApplyFinalists(db *sql.DB, protocolID int, quota int) (FinalistList, Finali
 
 	return list, FinalistChanges{SetID: int(setID), Added: added, Removed: removed}, nil
 }
+
+type FinalistSetInfo struct {
+	ID           int    `json:"id"`
+	ProtocolID   int    `json:"protocol_id"`
+	ProtocolCode string `json:"protocol_code"`
+	Quota        int    `json:"quota"`
+	PassingScore int    `json:"passing_score"`
+	CreatedAt    string `json:"created_at"`
+	Count        int    `json:"count"`
+}
+
+type FinalistDiff struct {
+	FromSetID int      `json:"from_set_id"`
+	ToSetID   int      `json:"to_set_id"`
+	Added     []string `json:"added"`
+	Removed   []string `json:"removed"`
+	Still     []string `json:"still"`
+}
+
+func ListFinalistSets(db *sql.DB) ([]FinalistSetInfo, error) {
+	rows, err := db.Query(
+		`SELECT fs.id, fs.protocol_id, p.code, fs.quota, fs.passing_score, fs.created_at, COUNT(f.id)
+		 FROM finalist_set fs
+		 JOIN protocol p ON p.id = fs.protocol_id
+		 LEFT JOIN finalist f ON f.set_id = fs.id
+		 GROUP BY fs.id
+		 ORDER BY fs.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	result := []FinalistSetInfo{}
+	for rows.Next() {
+		var s FinalistSetInfo
+		if err := rows.Scan(&s.ID, &s.ProtocolID, &s.ProtocolCode, &s.Quota, &s.PassingScore, &s.CreatedAt, &s.Count); err != nil {
+			return nil, err
+		}
+		result = append(result, s)
+	}
+	return result, rows.Err()
+}
+
+func finalistCodes(db *sql.DB, setID int) ([]string, error) {
+	rows, err := db.Query(
+		`SELECT p.code FROM finalist f
+		 JOIN participant p ON p.id = f.participant_id
+		 WHERE f.set_id = ? ORDER BY p.code`, setID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		codes = append(codes, code)
+	}
+	return codes, rows.Err()
+}
+
+func CompareFinalistSets(db *sql.DB, fromID, toID int) (FinalistDiff, error) {
+	if fromID == 0 || toID == 0 {
+		sets, err := ListFinalistSets(db)
+		if err != nil {
+			return FinalistDiff{}, err
+		}
+		if len(sets) < 2 {
+			return FinalistDiff{}, errors.New("нужно не меньше двух утверждённых наборов")
+		}
+		if toID == 0 {
+			toID = sets[len(sets)-1].ID
+		}
+		if fromID == 0 {
+			fromID = sets[len(sets)-2].ID
+		}
+	}
+
+	var exists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM finalist_set WHERE id = ?`, fromID).Scan(&exists); err != nil {
+		return FinalistDiff{}, err
+	}
+	if exists == 0 {
+		return FinalistDiff{}, errors.New("исходный набор не найден")
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM finalist_set WHERE id = ?`, toID).Scan(&exists); err != nil {
+		return FinalistDiff{}, err
+	}
+	if exists == 0 {
+		return FinalistDiff{}, errors.New("новый набор не найден")
+	}
+
+	oldCodes, err := finalistCodes(db, fromID)
+	if err != nil {
+		return FinalistDiff{}, err
+	}
+	newCodes, err := finalistCodes(db, toID)
+	if err != nil {
+		return FinalistDiff{}, err
+	}
+
+	old := map[string]bool{}
+	for _, c := range oldCodes {
+		old[c] = true
+	}
+	cur := map[string]bool{}
+	for _, c := range newCodes {
+		cur[c] = true
+	}
+
+	diff := FinalistDiff{FromSetID: fromID, ToSetID: toID, Added: []string{}, Removed: []string{}, Still: []string{}}
+	for c := range cur {
+		if old[c] {
+			diff.Still = append(diff.Still, c)
+		} else {
+			diff.Added = append(diff.Added, c)
+		}
+	}
+	for c := range old {
+		if !cur[c] {
+			diff.Removed = append(diff.Removed, c)
+		}
+	}
+	sort.Strings(diff.Added)
+	sort.Strings(diff.Removed)
+	sort.Strings(diff.Still)
+	return diff, nil
+}

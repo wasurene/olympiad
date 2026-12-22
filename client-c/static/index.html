@@ -349,6 +349,15 @@
         <h3>Не прошедшие</h3>
         <table id="c3cut"></table>
         <div id="c3changes" class="panel"></div>
+        <h3>Сравнение редакций состава</h3>
+        <div class="field">
+            <label for="c3from">Было (набор)</label>
+            <select id="c3from"></select>
+            <label for="c3to">Стало (набор)</label>
+            <select id="c3to"></select>
+            <button id="c3compare">Сравнить редакции</button>
+        </div>
+        <div id="c3diff" class="panel"></div>
     </section>
 
     <section id="c4" class="screen">
@@ -508,7 +517,12 @@
 
             currentCaseVersion = a.version;
             $('c2form').hidden = false;
-            $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}`;
+            let opinionsText = '';
+            if (a.jury1_code || a.jury2_code) {
+                opinionsText = ` · заключения: ${esc(a.jury1_code || '—')} ${esc(a.jury1_verdict || '')}, ${esc(a.jury2_code || '—')} ${esc(a.jury2_verdict || '')}` +
+                    (a.chair_code ? ` · председатель: ${esc(a.chair_code)}` : '');
+            }
+            $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}${opinionsText}`;
 
             const saved = JSON.parse(localStorage.getItem(c2key()) || '{}');
             Object.entries(saved).forEach(([k, v]) => { if ($(k)) $(k).value = v; });
@@ -550,12 +564,25 @@
             }
         };
 
-        async function sendDecision(decision, extra, version) {
+        function currentOpinions() {
+            return [
+                { code: $('c2m1code').value.trim(), verdict: $('c2m1verdict').value },
+                { code: $('c2m2code').value.trim(), verdict: $('c2m2verdict').value },
+            ];
+        }
+
+        async function sendDecision(decision, extra, version, opinions, chairCode) {
             try {
                 await api(`/api/appeal/${selectedCaseId}/decision`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'X-Profile': 'member', 'X-Command-Id': cmdId() },
-                    body: JSON.stringify({ decision, comment: extra || '', expected_version: version }),
+                    body: JSON.stringify({
+                        decision,
+                        comment: extra || '',
+                        expected_version: version,
+                        opinions: opinions || [],
+                        chair_code: chairCode || '',
+                    }),
                 });
                 showMsg('Решение сохранено: ' + decision, true);
                 await openCase();
@@ -568,7 +595,7 @@
 
         $('c2apply').onclick = () => {
             saveC2();
-            sendDecision($('c2m1verdict').value, '', currentCaseVersion);
+            sendDecision($('c2m1verdict').value, '', currentCaseVersion, currentOpinions(), '');
         };
 
         $('c2chairapply').onclick = () => {
@@ -579,7 +606,7 @@
                 return;
             }
             saveC2();
-            sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value, currentCaseVersion);
+            sendDecision(v, 'председатель ' + code + ': ' + $('c2chairexplain').value, currentCaseVersion, currentOpinions(), code);
         };
 
         $('c2refreshBase').onclick = async () => {
@@ -611,7 +638,40 @@
                 $('c3finalists').innerHTML = '';
                 $('c3cut').innerHTML = '';
             }
+            loadFinalistSets();
         }
+
+        async function loadFinalistSets() {
+            try {
+                const sets = await api('/api/finalists/sets');
+                const opts = sets.map(s => `<option value="${esc(s.id)}">№${esc(s.id)} · ${esc(s.protocol_code)} · квота ${esc(s.quota)}, финалистов ${esc(s.count)}</option>`).join('');
+                const fromSel = $('c3from'), toSel = $('c3to');
+                const fromVal = fromSel.value, toVal = toSel.value;
+                fromSel.innerHTML = opts;
+                toSel.innerHTML = opts;
+                if (fromVal) fromSel.value = fromVal;
+                if (toVal) toSel.value = toVal;
+                if (sets.length >= 2 && !fromVal && !toVal) {
+                    fromSel.value = sets[sets.length - 2].id;
+                    toSel.value = sets[sets.length - 1].id;
+                }
+            } catch { /* ignore */ }
+        }
+
+        $('c3compare').onclick = async () => {
+            const from = $('c3from').value, to = $('c3to').value;
+            try {
+                const d = await api(`/api/finalists/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+                $('c3diff').className = 'panel ok';
+                $('c3diff').innerHTML = `<b>Набор ${esc(d.from_set_id)} → набор ${esc(d.to_set_id)}</b><br>` +
+                    `Вошли: ${esc(d.added.join(', ') || 'нет')}<br>` +
+                    `Выбыли: ${esc(d.removed.join(', ') || 'нет')}<br>` +
+                    `Остались: ${esc(d.still.join(', ') || 'нет')}`;
+            } catch (e) {
+                $('c3diff').className = 'panel err';
+                $('c3diff').textContent = e.message;
+            }
+        };
 
         function renderFinalists(list) {
             $('c3info').className = 'panel ok';
@@ -661,6 +721,7 @@
                 $('c3changes').className = 'panel ok';
                 $('c3changes').innerHTML = `<b>Состав утверждён (набор ${esc(res.changes.set_id)}).</b><br>Вошли: ${esc(res.changes.added.join(', ') || 'нет')}<br>Выбыли: ${esc(res.changes.removed.join(', ') || 'нет')}`;
                 showMsg('Решение жюри утверждено', true);
+                loadFinalistSets();
             } catch (e) { showMsg('Ошибка: ' + e.message, false); }
         };
 

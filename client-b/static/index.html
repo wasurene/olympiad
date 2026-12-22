@@ -368,6 +368,12 @@
         <div class="panel">
             <h3>Импорт CSV «Баллы за тур» (председатель)</h3>
             <div class="field">
+                <label for="b3importRound">Ограничить туром</label>
+                <select id="b3importRound">
+                    <option value="">все туры из файла</option>
+                </select>
+            </div>
+            <div class="field">
                 <label for="b3file">Файл CSV</label>
                 <input id="b3file" type="file" accept=".csv,text/csv">
                 <button id="b3importPreview">Предпросмотр</button>
@@ -478,7 +484,9 @@
         async function loadRounds() {
             try {
                 const rounds = await api('/api/round');
-                $('b1round').innerHTML = '<option value="">все туры</option>' + rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)}</option>`).join('');
+                const opts = rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)}</option>`).join('');
+                $('b1round').innerHTML = '<option value="">все туры</option>' + opts;
+                $('b3importRound').innerHTML = '<option value="">все туры из файла</option>' + opts;
                 $('roundsList').innerHTML = rounds.map(r => `<option value="${esc(r.code)}">${esc(r.code)} (макс. ${r.max_points})</option>`).join('');
             } catch { /* ignore */ }
         }
@@ -822,8 +830,9 @@
             if (!f) { $('b3importInfo').className = 'err'; $('b3importInfo').textContent = 'Выберите файл CSV'; return; }
             importFileName = f.name;
             importFileData = await f.arrayBuffer();
+            const round = $('b3importRound').value;
             try {
-                const res = await fetch(`${API}/api/import/scores/preview?filename=${encodeURIComponent(f.name)}`, {
+                const res = await fetch(`${API}/api/import/scores/preview?filename=${encodeURIComponent(f.name)}&round=${encodeURIComponent(round)}`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'text/csv' },
                     body: importFileData,
@@ -852,8 +861,9 @@
 
         $('b3importApply').onclick = async () => {
             if (!importFileData) return;
+            const round = $('b3importRound').value;
             try {
-                const res = await fetch(`${API}/api/import/scores?filename=${encodeURIComponent(importFileName)}`, {
+                const res = await fetch(`${API}/api/import/scores?filename=${encodeURIComponent(importFileName)}&round=${encodeURIComponent(round)}`, {
                     method: 'POST',
                     headers: headers({ 'Content-Type': 'text/csv', 'X-Command-Id': cmdId() }),
                     body: importFileData,

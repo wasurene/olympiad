@@ -40,9 +40,17 @@ type CreateAppealRequest struct {
 	Reason          string `json:"reason"`
 }
 
+type JuryOpinionRequest struct {
+	Code    string `json:"code"`
+	Verdict string `json:"verdict"`
+}
+
 type AppealDecisionRequest struct {
-	Decision        string `json:"decision"`
-	ExpectedVersion int    `json:"expected_version"`
+	Decision        string               `json:"decision"`
+	ExpectedVersion int                  `json:"expected_version"`
+	Comment         string               `json:"comment"`
+	Opinions        []JuryOpinionRequest `json:"opinions"`
+	ChairCode       string               `json:"chair_code"`
 }
 
 type AppealReviewRequest struct {
@@ -104,6 +112,8 @@ func newHandler(db *sql.DB) http.Handler {
 	mux.HandleFunc("POST /api/quota", setQuotaHandler(db))
 	mux.HandleFunc("GET /api/finalists", finalistsHandler(db))
 	mux.HandleFunc("POST /api/finalists/apply", applyFinalistsHandler(db))
+	mux.HandleFunc("GET /api/finalists/sets", finalistSetsHandler(db))
+	mux.HandleFunc("GET /api/finalists/compare", compareFinalistsHandler(db))
 	mux.HandleFunc("POST /api/import/scores/preview", importPreviewHandler(db))
 	mux.HandleFunc("POST /api/import/scores", importApplyHandler(db))
 	mux.HandleFunc("GET /api/import/log", importLogHandler(db))
@@ -548,7 +558,11 @@ func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := storage.SetAppealDecision(db, id, req.Decision, req.ExpectedVersion); err != nil {
+		opinions := make([]storage.JuryOpinion, 0, len(req.Opinions))
+		for _, o := range req.Opinions {
+			opinions = append(opinions, storage.JuryOpinion{Code: o.Code, Verdict: o.Verdict})
+		}
+		if err := storage.SetAppealDecision(db, id, req.Decision, req.ExpectedVersion, opinions, req.ChairCode); err != nil {
 			writeAppealError(w, err)
 			return
 		}
@@ -853,7 +867,7 @@ func importPreviewHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "файл больше 1 МБ", http.StatusRequestEntityTooLarge)
 			return
 		}
-		preview := storage.PreviewImport(db, r.URL.Query().Get("filename"), data)
+		preview := storage.PreviewImport(db, r.URL.Query().Get("filename"), data, r.URL.Query().Get("round"))
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(preview)
 	}
@@ -875,7 +889,7 @@ func importApplyHandler(db *sql.DB) http.HandlerFunc {
 		}
 		profile := normalizeProfile(r.Header.Get("X-Profile"))
 
-		preview, err := storage.ApplyImport(db, r.URL.Query().Get("filename"), data, profile)
+		preview, err := storage.ApplyImport(db, r.URL.Query().Get("filename"), data, profile, r.URL.Query().Get("round"))
 		w.Header().Set("Content-Type", "application/json")
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
@@ -1225,4 +1239,30 @@ func normalizeProfile(p string) string {
 		return ProfileParticipant
 	}
 	return p
+}
+
+func finalistSetsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sets, err := storage.ListFinalistSets(db)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(sets)
+	}
+}
+
+func compareFinalistsHandler(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fromID, _ := strconv.Atoi(r.URL.Query().Get("from"))
+		toID, _ := strconv.Atoi(r.URL.Query().Get("to"))
+		diff, err := storage.CompareFinalistSets(db, fromID, toID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(diff)
+	}
 }

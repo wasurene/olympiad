@@ -110,7 +110,7 @@ func main() {
 					dec = "accepted"
 				}
 
-				_ = storage.SetAppealDecision(db, int(id), dec, 0)
+				_ = storage.SetAppealDecision(db, int(id), dec, 0, nil, "")
 			}
 		}
 	}

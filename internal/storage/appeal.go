@@ -13,6 +13,11 @@ type StaleVersionError struct {
 
 func (e *StaleVersionError) Error() string { return e.Message }
 
+type JuryOpinion struct {
+	Code    string `json:"code"`
+	Verdict string `json:"verdict"`
+}
+
 func checkExpectedVersion(tx *sql.Tx, appealID, expected int) error {
 	if expected <= 0 {
 		return nil
@@ -48,6 +53,11 @@ type Appeal struct {
 	CreatedAt      string `json:"created_at"`
 	DecidedAt      string `json:"decided_at"`
 	ProposedValue  int    `json:"proposed_value"`
+	Jury1Code      string `json:"jury1_code"`
+	Jury1Verdict   string `json:"jury1_verdict"`
+	Jury2Code      string `json:"jury2_code"`
+	Jury2Verdict   string `json:"jury2_verdict"`
+	ChairCode      string `json:"chair_code"`
 }
 
 type AppealRevision struct {
@@ -91,7 +101,9 @@ const appealSelect = `
 	SELECT a.id, COALESCE(a.case_id,''), a.score_id, r.code, a.request, COALESCE(a.justification,''),
 	       COALESCE(a.proposed_value,0),
 	       a.decision, a.workflow_status, COALESCE(a.return_reason,''), a.version,
-	       a.created_at, COALESCE(a.decided_at,'')
+	       a.created_at, COALESCE(a.decided_at,''),
+	       COALESCE(a.jury1_code,''), COALESCE(a.jury1_verdict,''),
+	       COALESCE(a.jury2_code,''), COALESCE(a.jury2_verdict,''), COALESCE(a.chair_code,'')
 	FROM appeal a
 	JOIN score s ON s.id = a.score_id
 	JOIN round r ON r.id = s.round_id
@@ -103,6 +115,7 @@ func scanAppeal(scanner interface{ Scan(...any) error }) (Appeal, error) {
 		&a.ID, &a.CaseID, &a.ScoreID, &a.RoundCode, &a.Request, &a.Justification,
 		&a.ProposedValue,
 		&a.Decision, &a.WorkflowStatus, &a.ReturnReason, &a.Version, &a.CreatedAt, &a.DecidedAt,
+		&a.Jury1Code, &a.Jury1Verdict, &a.Jury2Code, &a.Jury2Verdict, &a.ChairCode,
 	)
 	return a, err
 }
@@ -330,7 +343,36 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string, ex
 	return tx.Commit()
 }
 
-func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersion int) error {
+func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersion int, opinions []JuryOpinion, chairCode string) error {
+	var j1c, j1v, j2c, j2v string
+	if len(opinions) > 0 {
+		if len(opinions) != 2 {
+			return errors.New("нужны заключения двух членов жюри")
+		}
+		for _, o := range opinions {
+			if o.Code == "" {
+				return errors.New("укажите код члена жюри")
+			}
+			if o.Verdict != "accepted" && o.Verdict != "rejected" {
+				return errors.New("недопустимое заключение члена жюри")
+			}
+		}
+		if opinions[0].Code == opinions[1].Code {
+			return errors.New("нужны два разных кода членов жюри")
+		}
+		j1c, j1v = opinions[0].Code, opinions[0].Verdict
+		j2c, j2v = opinions[1].Code, opinions[1].Verdict
+		if j1v == j2v {
+			decision = j1v
+		} else {
+			if chairCode == "" {
+				return errors.New("заключения расходятся: требуется итог председателя")
+			}
+			if chairCode == j1c || chairCode == j2c {
+				return errors.New("код председателя должен отличаться от кодов членов жюри")
+			}
+		}
+	}
 	if decision != "accepted" && decision != "rejected" {
 		return errors.New("недопустимое решение")
 	}
@@ -369,9 +411,12 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersio
 	}
 
 	res, err := tx.Exec(
-		`UPDATE appeal SET decision = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), workflow_status = 'decided'
+		`UPDATE appeal SET decision = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), workflow_status = 'decided',
+		     jury1_code = NULLIF(?,''), jury1_verdict = NULLIF(?,''),
+		     jury2_code = NULLIF(?,''), jury2_verdict = NULLIF(?,''),
+		     chair_code = NULLIF(?,'')
 		 WHERE id = ? AND decision = 'pending' AND workflow_status = 'passed_to_c'`,
-		decision, appealID,
+		decision, j1c, j1v, j2c, j2v, chairCode, appealID,
 	)
 	if err != nil {
 		return err
