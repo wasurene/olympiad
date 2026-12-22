@@ -245,6 +245,9 @@ func listRoundsHandler(db *sql.DB) http.HandlerFunc {
 
 func createScoreHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileSecretary, ProfileChairman) {
+			return
+		}
 		var req SetScoreRequest
 
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -311,6 +314,9 @@ func previewProtocolHandler(db *sql.DB) http.HandlerFunc {
 
 func publishProtocolHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileSecretary, ProfileChairman) {
+			return
+		}
 		protocolID, err := storage.PublishProtocol(db)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -437,6 +443,9 @@ func getParticipantScoresHandler(db *sql.DB) http.HandlerFunc {
 
 func createAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileParticipant) {
+			return
+		}
 		var req CreateAppealRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
@@ -491,6 +500,9 @@ func listParticipantAppealsHandler(db *sql.DB) http.HandlerFunc {
 
 func deleteAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileParticipant) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)
@@ -521,6 +533,9 @@ func listAllAppealsHandler(db *sql.DB) http.HandlerFunc {
 
 func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileMember) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)
@@ -548,7 +563,13 @@ func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 
 func listHistoryHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		history, err := storage.ListHistory(db, 100)
+		limit := 100
+		if s := r.URL.Query().Get("limit"); s != "" {
+			if n, err := strconv.Atoi(s); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		history, err := storage.ListHistory(db, limit)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -592,6 +613,9 @@ func missingMatrixHandler(db *sql.DB) http.HandlerFunc {
 
 func reviewAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileSecretary, ProfileChairman) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)
@@ -619,6 +643,9 @@ func reviewAppealHandler(db *sql.DB) http.HandlerFunc {
 
 func reviseAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileParticipant) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)
@@ -665,6 +692,9 @@ func getAppealRevisionsHandler(db *sql.DB) http.HandlerFunc {
 
 func confirmAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileSecretary, ProfileChairman) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)
@@ -814,9 +844,13 @@ func applyFinalistsHandler(db *sql.DB) http.HandlerFunc {
 
 func importPreviewHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
 		if err != nil {
 			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
+			return
+		}
+		if len(data) > 1<<20 {
+			http.Error(w, "файл больше 1 МБ", http.StatusRequestEntityTooLarge)
 			return
 		}
 		preview := storage.PreviewImport(db, r.URL.Query().Get("filename"), data)
@@ -830,9 +864,13 @@ func importApplyHandler(db *sql.DB) http.HandlerFunc {
 		if !requireChairman(w, r) {
 			return
 		}
-		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
 		if err != nil {
 			http.Error(w, "не удалось прочитать файл", http.StatusBadRequest)
+			return
+		}
+		if len(data) > 1<<20 {
+			http.Error(w, "файл больше 1 МБ", http.StatusRequestEntityTooLarge)
 			return
 		}
 		profile := normalizeProfile(r.Header.Get("X-Profile"))
@@ -898,6 +936,9 @@ func summaryHandler(db *sql.DB) http.HandlerFunc {
 
 func saveSummaryFilterHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileMember) {
+			return
+		}
 		var req struct {
 			Code           string                  `json:"code"`
 			Criteria       storage.SummaryCriteria `json:"criteria"`
@@ -983,6 +1024,20 @@ func requireChairman(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	http.Error(w, "действие доступно только председателю жюри", http.StatusForbidden)
+	return false
+}
+
+func requireProfile(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
+	if r.Header.Get("X-Profile") == "" {
+		return true
+	}
+	p := normalizeProfile(r.Header.Get("X-Profile"))
+	for _, a := range allowed {
+		if p == a {
+			return true
+		}
+	}
+	http.Error(w, "действие недоступно для профиля "+p, http.StatusForbidden)
 	return false
 }
 
@@ -1126,6 +1181,9 @@ func writeAppealError(w http.ResponseWriter, err error) {
 
 func refreshAppealBaseHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireProfile(w, r, ProfileMember) {
+			return
+		}
 		id, err := strconv.Atoi(r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "некорректный id", http.StatusBadRequest)

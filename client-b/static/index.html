@@ -473,6 +473,7 @@
         let selectedB1 = sessionStorage.getItem('b1selected') || '';
         let page = 1;
         let roundScores = {};
+        let b3Dirty = false;
 
         async function loadRounds() {
             try {
@@ -753,6 +754,7 @@
                 });
                 $('b3scoreMsg').className = 'ok';
                 $('b3scoreMsg').textContent = 'Сохранено: ' + JSON.stringify(res);
+                b3Dirty = false;
                 loadPreviewB3();
             } catch (e) {
                 $('b3scoreMsg').className = 'err';
@@ -973,6 +975,11 @@
             }
         }
         $('diagBtn').onclick = loadDiag;
+
+        ['b3pcode', 'b3rcode', 'b3value'].forEach(id => $(id).addEventListener('input', () => { b3Dirty = true; }));
+        window.addEventListener('beforeunload', e => {
+            if (b3Dirty) { e.preventDefault(); e.returnValue = ''; }
+        });
 
         document.addEventListener('keydown', e => {
             if (e.key !== 'Escape') return;

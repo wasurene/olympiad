@@ -513,11 +513,15 @@ func RefreshAppealBase(db *sql.DB, appealID int, expectedVersion int) (int, int,
 
 	var version int
 	var scoreID int
-	if err := tx.QueryRow(`SELECT version, score_id FROM appeal WHERE id = ?`, appealID).Scan(&version, &scoreID); err != nil {
+	var status string
+	if err := tx.QueryRow(`SELECT version, score_id, workflow_status FROM appeal WHERE id = ?`, appealID).Scan(&version, &scoreID, &status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, 0, errors.New("апелляция не найдена")
 		}
 		return 0, 0, err
+	}
+	if status != "passed_to_c" {
+		return 0, 0, errors.New("обновить основание можно только у апелляции, переданной в C")
 	}
 
 	var participantID, roundID int

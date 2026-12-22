@@ -348,6 +348,7 @@ func numPtr(v *int) string {
 
 func ExportSummaryCSV(rows []SummaryRow) ([]byte, error) {
 	var buf bytes.Buffer
+	buf.WriteString("\xEF\xBB\xBF")
 	w := csv.NewWriter(&buf)
 	w.Comma = ';'
 

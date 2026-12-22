@@ -318,6 +318,30 @@
     <section id="a4" class="screen">
         <h2>A4. Мои решения</h2>
         <button id="a4refresh">Обновить</button>
+        <div class="field">
+            <label for="a4search">Поиск</label>
+            <input id="a4search" placeholder="CASE-5 или тур">
+            <label for="a4sort">Сортировка</label>
+            <select id="a4sort">
+                <option value="case">по делу</option>
+                <option value="version">по версии</option>
+            </select>
+            <select id="a4dir">
+                <option value="desc">по убыванию</option>
+                <option value="asc">по возрастанию</option>
+            </select>
+            <label for="a4page">На странице</label>
+            <select id="a4page">
+                <option>5</option>
+                <option selected>10</option>
+                <option>20</option>
+            </select>
+        </div>
+        <div class="field">
+            <button id="a4prev">Назад</button>
+            <span id="a4pageinfo"></span>
+            <button id="a4next">Вперёд</button>
+        </div>
         <div id="a4list"></div>
         <div id="a4edit" class="panel" hidden></div>
     </section>
@@ -332,6 +356,8 @@
         let scoresData = null;
         let appeals = [];
         let cachedRounds = [];
+        let a4Page = 1;
+        let a3Dirty = false;
 
         $('acode').value = code;
 
@@ -511,6 +537,7 @@
             const list = loadDrafts();
             list.push(d);
             saveDrafts(list);
+            a3Dirty = false;
             renderDrafts();
             $('a3status').className = 'ok';
             $('a3status').textContent = 'Черновик сохранён локально (код команды ' + d.commandId + ')';
@@ -541,6 +568,7 @@
                     }),
                 });
                 saveDrafts(loadDrafts().filter(x => x.commandId !== commandId));
+                a3Dirty = false;
                 $('a3status').className = 'ok';
                 $('a3status').textContent = 'Отправлено: ' + JSON.stringify(res);
                 $('a3proposed').value = '';
@@ -568,10 +596,29 @@
         }
 
         function renderAppeals() {
+            const q = $('a4search').value.trim().toLowerCase();
+            const sortField = $('a4sort').value;
+            const dir = $('a4dir').value === 'asc' ? 1 : -1;
+            const size = Number($('a4page').value) || 10;
+
+            const list = appeals.filter(a => {
+                if (!q) return true;
+                return String(a.case_id).toLowerCase().includes(q) || String(a.round_code).toLowerCase().includes(q);
+            });
+            list.sort((x, y) => sortField === 'version'
+                ? (x.version - y.version) * dir
+                : String(x.case_id).localeCompare(String(y.case_id)) * dir);
+
+            const pages = Math.max(1, Math.ceil(list.length / size));
+            if (a4Page > pages) a4Page = pages;
+            if (a4Page < 1) a4Page = 1;
+            $('a4pageinfo').textContent = ` стр. ${a4Page} из ${pages} (найдено: ${list.length}) `;
+
             const box = $('a4list');
-            if (appeals.length === 0) { box.innerHTML = '<div class="muted">Апелляций пока нет</div>'; return; }
+            const slice = list.slice((a4Page - 1) * size, a4Page * size);
+            if (slice.length === 0) { box.innerHTML = '<div class="muted">Апелляций нет по текущему отбору</div>'; return; }
             box.innerHTML = '';
-            for (const a of appeals) {
+            for (const a of slice) {
                 const div = document.createElement('div');
                 div.className = 'panel';
                 div.innerHTML = `<b>${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}` +
@@ -707,6 +754,17 @@
 
         $('a2refresh').onclick = () => { loadScores().catch(e => msg('Ошибка: ' + e.message, false)); loadAppeals(); };
         $('a4refresh').onclick = loadAppeals;
+        $('a4search').addEventListener('input', () => { a4Page = 1; renderAppeals(); });
+        $('a4sort').onchange = renderAppeals;
+        $('a4dir').onchange = renderAppeals;
+        $('a4page').onchange = () => { a4Page = 1; renderAppeals(); };
+        $('a4prev').onclick = () => { if (a4Page > 1) { a4Page--; renderAppeals(); } };
+        $('a4next').onclick = () => { a4Page++; renderAppeals(); };
+
+        ['a3proposed', 'a3reason'].forEach(id => $(id).addEventListener('input', () => { a3Dirty = true; }));
+        window.addEventListener('beforeunload', e => {
+            if (a3Dirty) { e.preventDefault(); e.returnValue = ''; }
+        });
 
         document.addEventListener('keydown', e => {
             if (e.key !== 'Escape') return;

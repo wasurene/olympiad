@@ -252,8 +252,24 @@
             </select>
             <button id="c1refresh">Обновить</button>
             <button id="c1reset">Сбросить фильтр</button>
+            <label for="c1sort">Сортировка</label>
+            <select id="c1sort">
+                <option value="case">по делу</option>
+                <option value="version">по версии</option>
+            </select>
+            <label for="c1page">На странице</label>
+            <select id="c1page">
+                <option>5</option>
+                <option selected>10</option>
+                <option>20</option>
+            </select>
         </div>
         <table id="c1table"></table>
+        <div class="field">
+            <button id="c1prev">Назад</button>
+            <span id="c1pageinfo"></span>
+            <button id="c1next">Вперёд</button>
+        </div>
     </section>
 
     <section id="c2" class="screen">
@@ -381,6 +397,7 @@
         let cachedAppeals = [];
         let c4Lines = [];
         let c4Page = 1;
+        let c1Page = 1;
 
         function showMsg(text, ok) {
             $('msg').className = ok ? 'ok' : 'err';
@@ -418,18 +435,30 @@
         function filteredAppeals() {
             const q = $('c1search').value.trim().toLowerCase();
             const st = $('c1status').value;
-            return cachedAppeals.filter(a => {
+            const sortField = $('c1sort').value;
+            const list = cachedAppeals.filter(a => {
                 if (q && !String(a.case_id).toLowerCase().includes(q)) return false;
                 if (st && a.workflow_status !== st) return false;
                 return true;
             });
+            list.sort((x, y) => sortField === 'version'
+                ? x.version - y.version
+                : String(x.case_id).localeCompare(String(y.case_id)));
+            return list;
         }
 
         function renderAppeals() {
-            const list = filteredAppeals();
+            const all = filteredAppeals();
+            const size = Number($('c1page').value) || 10;
+            const pages = Math.max(1, Math.ceil(all.length / size));
+            if (c1Page > pages) c1Page = pages;
+            if (c1Page < 1) c1Page = 1;
+            const list = all.slice((c1Page - 1) * size, c1Page * size);
+            $('c1pageinfo').textContent = ` стр. ${c1Page} из ${pages} (найдено: ${all.length}) `;
+
             const table = $('c1table');
-            const parts = ['<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + list.length + '</th></tr>'];
-            if (list.length === 0) {
+            const parts = ['<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + all.length + '</th></tr>'];
+            if (all.length === 0) {
                 parts.push('<tr><td colspan="7" class="muted">Нет записей: измените отбор</td></tr>');
             }
             for (const a of list) {
@@ -446,9 +475,13 @@
         }
 
         $('c1refresh').onclick = loadAppeals;
-        $('c1reset').onclick = () => { $('c1search').value = ''; $('c1status').value = ''; renderAppeals(); };
-        $('c1search').oninput = renderAppeals;
-        $('c1status').onchange = renderAppeals;
+        $('c1reset').onclick = () => { $('c1search').value = ''; $('c1status').value = ''; c1Page = 1; renderAppeals(); };
+        $('c1search').oninput = () => { c1Page = 1; renderAppeals(); };
+        $('c1status').onchange = () => { c1Page = 1; renderAppeals(); };
+        $('c1sort').onchange = renderAppeals;
+        $('c1page').onchange = () => { c1Page = 1; renderAppeals(); };
+        $('c1prev').onclick = () => { if (c1Page > 1) { c1Page--; renderAppeals(); } };
+        $('c1next').onclick = () => { c1Page++; renderAppeals(); };
 
         function c2key() { return 'c2:' + selectedCaseId; }
         function saveC2() {
