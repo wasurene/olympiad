@@ -573,9 +573,9 @@ func TestCompareFinalistSets(t *testing.T) {
 		t.Fatalf("первый набор: %d %s", code, body)
 	}
 
-	setScore(t, srv, "U3", 9)
+	setScore(t, srv, "U3", 10)
 	publish(t, srv)
-	request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 1}, jsonHdr(chair))
+	request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 2}, jsonHdr(chair))
 
 	code, body = request(t, srv, "GET", "/api/finalists/compare", nil, nil)
 	if code != 200 {
