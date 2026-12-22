@@ -463,3 +463,26 @@ func itoa(v int) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestFinalistsApplyTwiceRejected(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	setScore(t, srv, "U2", 5)
+	setScore(t, srv, "U3", 1)
+	publish(t, srv)
+
+	chair := map[string]string{"X-Profile": "chairman"}
+	code, body := request(t, srv, "POST", "/api/quota", map[string]any{"quota": 1}, jsonHdr(chair))
+	if code != 200 {
+		t.Fatalf("квота: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 1}, jsonHdr(chair))
+	if code != 200 {
+		t.Fatalf("первое утверждение: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/finalists/apply", map[string]any{"quota": 1}, jsonHdr(chair))
+	if code != 400 || !strings.Contains(body, "уже утверждено") {
+		t.Fatalf("повторное утверждение должно отклоняться: %d %s", code, body)
+	}
+}

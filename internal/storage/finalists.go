@@ -141,6 +141,18 @@ func ApplyFinalists(db *sql.DB, protocolID int, quota int) (FinalistList, Finali
 		return FinalistList{}, FinalistChanges{}, err
 	}
 
+	var existingSet int
+	err = tx.QueryRow(
+		`SELECT id FROM finalist_set WHERE protocol_id = ? AND quota = ? ORDER BY id DESC LIMIT 1`,
+		protocolID, quota,
+	).Scan(&existingSet)
+	if err == nil {
+		return FinalistList{}, FinalistChanges{}, errors.New("решение жюри по этому протоколу и квоте уже утверждено")
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return FinalistList{}, FinalistChanges{}, err
+	}
+
 	prev := map[string]bool{}
 	var prevID int
 	err = tx.QueryRow(`SELECT id FROM finalist_set ORDER BY id DESC LIMIT 1`).Scan(&prevID)
