@@ -7,13 +7,14 @@ import (
 
 func TestPreviewKeepsRegistrationOrder(t *testing.T) {
 	_, srv := newTestServer(t)
+	chair := jsonHdr(map[string]string{"X-Profile": "chairman"})
 	for i, c := range []string{"U1", "U2", "U3"} {
-		code, body := request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, jsonHdr(nil))
+		code, body := request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, chair)
 		if code != 201 {
 			t.Fatalf("participant %s: %d %s", c, code, body)
 		}
 	}
-	request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, jsonHdr(nil))
+	request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, chair)
 	for p, v := range map[string]int{"U1": 9, "U2": 10, "U3": 5} {
 		code, body := request(t, srv, "POST", "/api/score", map[string]any{"participant_code": p, "round_code": "R1", "value": v}, jsonHdr(nil))
 		if code != 201 {

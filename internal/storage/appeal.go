@@ -44,6 +44,8 @@ type Appeal struct {
 	CaseID         string `json:"case_id"`
 	ScoreID        int    `json:"score_id"`
 	RoundCode      string `json:"round_code"`
+	WorkCode       string `json:"work_code"`
+	CurrentValue   *int   `json:"current_value"`
 	Request        string `json:"request"`
 	Justification  string `json:"justification"`
 	Decision       string `json:"decision"`
@@ -58,6 +60,7 @@ type Appeal struct {
 	Jury2Code      string `json:"jury2_code"`
 	Jury2Verdict   string `json:"jury2_verdict"`
 	ChairCode      string `json:"chair_code"`
+	ChairComment   string `json:"chair_comment"`
 }
 
 type AppealRevision struct {
@@ -103,7 +106,12 @@ const appealSelect = `
 	       a.decision, a.workflow_status, COALESCE(a.return_reason,''), a.version,
 	       a.created_at, COALESCE(a.decided_at,''),
 	       COALESCE(a.jury1_code,''), COALESCE(a.jury1_verdict,''),
-	       COALESCE(a.jury2_code,''), COALESCE(a.jury2_verdict,''), COALESCE(a.chair_code,'')
+	       COALESCE(a.jury2_code,''), COALESCE(a.jury2_verdict,''), COALESCE(a.chair_code,''),
+	       COALESCE(a.chair_comment,''),
+	       'WORK-' || s.participant_id,
+	       (SELECT sc.value FROM score sc
+	        WHERE sc.participant_id = s.participant_id AND sc.round_id = s.round_id
+	        ORDER BY sc.version DESC LIMIT 1)
 	FROM appeal a
 	JOIN score s ON s.id = a.score_id
 	JOIN round r ON r.id = s.round_id
@@ -111,13 +119,30 @@ const appealSelect = `
 
 func scanAppeal(scanner interface{ Scan(...any) error }) (Appeal, error) {
 	var a Appeal
+	var cur sql.NullInt64
 	err := scanner.Scan(
 		&a.ID, &a.CaseID, &a.ScoreID, &a.RoundCode, &a.Request, &a.Justification,
 		&a.ProposedValue,
 		&a.Decision, &a.WorkflowStatus, &a.ReturnReason, &a.Version, &a.CreatedAt, &a.DecidedAt,
-		&a.Jury1Code, &a.Jury1Verdict, &a.Jury2Code, &a.Jury2Verdict, &a.ChairCode,
+		&a.Jury1Code, &a.Jury1Verdict, &a.Jury2Code, &a.Jury2Verdict, &a.ChairCode, &a.ChairComment,
+		&a.WorkCode, &cur,
 	)
+	if cur.Valid {
+		v := int(cur.Int64)
+		a.CurrentValue = &v
+	}
 	return a, err
+}
+
+func GetAppealOwnerCode(db *sql.DB, appealID int) (string, error) {
+	var code string
+	err := db.QueryRow(
+		`SELECT p.code FROM appeal a
+		 JOIN score s ON s.id = a.score_id
+		 JOIN participant p ON p.id = s.participant_id
+		 WHERE a.id = ?`, appealID,
+	).Scan(&code)
+	return code, err
 }
 
 func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, reason string) (int64, error) {
@@ -142,9 +167,12 @@ func CreateAppeal(db *sql.DB, participantID, roundID int, proposedValue int, rea
 
 	var open int
 	err = tx.QueryRow(
-		`SELECT COUNT(*) FROM appeal
-		 WHERE score_id = ? AND decision = 'pending' AND workflow_status IN ('new','passed_to_c','returned')`,
-		scoreID,
+		`SELECT COUNT(*) FROM appeal a
+		 JOIN score s ON s.id = a.score_id
+		 WHERE s.participant_id = ? AND s.round_id = ?
+		   AND a.active = 1
+		   AND a.decision = 'pending' AND a.workflow_status IN ('new','passed_to_c','returned')`,
+		participantID, roundID,
 	).Scan(&open)
 	if err != nil {
 		return 0, err
@@ -207,7 +235,7 @@ func ListAppealsByParticipant(db *sql.DB, participantCode string) ([]Appeal, err
 }
 
 func ListAllAppeals(db *sql.DB) ([]Appeal, error) {
-	rows, err := db.Query(appealSelect + ` ORDER BY a.id DESC`)
+	rows, err := db.Query(appealSelect + ` WHERE a.active = 1 ORDER BY a.id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +273,7 @@ func ReviewAppeal(db *sql.DB, appealID int, action, reason string, expectedVersi
 		}
 		res, err := tx.Exec(
 			`UPDATE appeal SET workflow_status = 'returned', return_reason = ?
-			 WHERE id = ? AND decision = 'pending' AND workflow_status IN ('new','passed_to_c')`,
+			 WHERE id = ? AND active = 1 AND decision = 'pending' AND workflow_status IN ('new','passed_to_c')`,
 			reason, appealID,
 		)
 		if err != nil {
@@ -262,7 +290,7 @@ func ReviewAppeal(db *sql.DB, appealID int, action, reason string, expectedVersi
 	case "pass":
 		res, err := tx.Exec(
 			`UPDATE appeal SET workflow_status = 'passed_to_c'
-			 WHERE id = ? AND decision = 'pending' AND workflow_status = 'new'`,
+			 WHERE id = ? AND active = 1 AND decision = 'pending' AND workflow_status = 'new'`,
 			appealID,
 		)
 		if err != nil {
@@ -292,11 +320,12 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string, ex
 
 	var version int
 	var status string
+	var active bool
 	var oldRequest, oldJustification, oldReturnReason string
 	err = tx.QueryRow(
-		`SELECT version, workflow_status, request, COALESCE(justification,''), COALESCE(return_reason,'')
+		`SELECT version, workflow_status, active, request, COALESCE(justification,''), COALESCE(return_reason,'')
 		 FROM appeal WHERE id = ?`, appealID,
-	).Scan(&version, &status, &oldRequest, &oldJustification, &oldReturnReason)
+	).Scan(&version, &status, &active, &oldRequest, &oldJustification, &oldReturnReason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("апелляция не найдена")
 	}
@@ -304,7 +333,7 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string, ex
 		return err
 	}
 
-	if status != "returned" {
+	if !active || status != "returned" {
 		return errors.New("исправить можно только возвращенную апелляцию")
 	}
 
@@ -343,34 +372,32 @@ func ReviseAppeal(db *sql.DB, appealID int, proposedValue int, reason string, ex
 	return tx.Commit()
 }
 
-func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersion int, opinions []JuryOpinion, chairCode string) error {
+func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersion int, opinions []JuryOpinion, chairCode string, chairComment string) error {
 	var j1c, j1v, j2c, j2v string
-	if len(opinions) > 0 {
-		if len(opinions) != 2 {
-			return errors.New("нужны заключения двух членов жюри")
+	if len(opinions) < 2 {
+		return errors.New("нужны заключения двух членов жюри")
+	}
+	for _, o := range opinions {
+		if o.Code == "" {
+			return errors.New("укажите код члена жюри")
 		}
-		for _, o := range opinions {
-			if o.Code == "" {
-				return errors.New("укажите код члена жюри")
-			}
-			if o.Verdict != "accepted" && o.Verdict != "rejected" {
-				return errors.New("недопустимое заключение члена жюри")
-			}
+		if o.Verdict != "accepted" && o.Verdict != "rejected" {
+			return errors.New("недопустимое заключение члена жюри")
 		}
-		if opinions[0].Code == opinions[1].Code {
-			return errors.New("нужны два разных кода членов жюри")
+	}
+	if opinions[0].Code == opinions[1].Code {
+		return errors.New("нужны два разных кода членов жюри")
+	}
+	j1c, j1v = opinions[0].Code, opinions[0].Verdict
+	j2c, j2v = opinions[1].Code, opinions[1].Verdict
+	if j1v == j2v {
+		decision = j1v
+	} else {
+		if chairCode == "" {
+			return errors.New("заключения расходятся: требуется итог председателя")
 		}
-		j1c, j1v = opinions[0].Code, opinions[0].Verdict
-		j2c, j2v = opinions[1].Code, opinions[1].Verdict
-		if j1v == j2v {
-			decision = j1v
-		} else {
-			if chairCode == "" {
-				return errors.New("заключения расходятся: требуется итог председателя")
-			}
-			if chairCode == j1c || chairCode == j2c {
-				return errors.New("код председателя должен отличаться от кодов членов жюри")
-			}
+		if chairCode == j1c || chairCode == j2c {
+			return errors.New("код председателя должен отличаться от кодов членов жюри")
 		}
 	}
 	if decision != "accepted" && decision != "rejected" {
@@ -414,9 +441,9 @@ func SetAppealDecision(db *sql.DB, appealID int, decision string, expectedVersio
 		`UPDATE appeal SET decision = ?, decided_at = strftime('%Y-%m-%dT%H:%M:%S+00:00','now'), workflow_status = 'decided',
 		     jury1_code = NULLIF(?,''), jury1_verdict = NULLIF(?,''),
 		     jury2_code = NULLIF(?,''), jury2_verdict = NULLIF(?,''),
-		     chair_code = NULLIF(?,'')
-		 WHERE id = ? AND decision = 'pending' AND workflow_status = 'passed_to_c'`,
-		decision, j1c, j1v, j2c, j2v, chairCode, appealID,
+		     chair_code = NULLIF(?,''), chair_comment = NULLIF(?,'')
+		 WHERE id = ? AND active = 1 AND decision = 'pending' AND workflow_status = 'passed_to_c'`,
+		decision, j1c, j1v, j2c, j2v, chairCode, chairComment, appealID,
 	)
 	if err != nil {
 		return err
@@ -448,15 +475,19 @@ func ConfirmAppeal(db *sql.DB, appealID int, expectedVersion int) error {
 	var decision, status string
 	var scoreID, proposedValue int
 	var baseVersion sql.NullInt64
+	var active bool
 	err = tx.QueryRow(
-		`SELECT decision, workflow_status, score_id, COALESCE(proposed_value, -1), base_score_version
+		`SELECT decision, workflow_status, score_id, COALESCE(proposed_value, -1), base_score_version, active
 		 FROM appeal WHERE id = ?`, appealID,
-	).Scan(&decision, &status, &scoreID, &proposedValue, &baseVersion)
+	).Scan(&decision, &status, &scoreID, &proposedValue, &baseVersion, &active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errors.New("апелляция не найдена")
 	}
 	if err != nil {
 		return err
+	}
+	if !active {
+		return errors.New("апелляция отозвана")
 	}
 	if status != "decided" {
 		return errors.New("подтвердить можно только решённую апелляцию")
@@ -478,7 +509,12 @@ func ConfirmAppeal(db *sql.DB, appealID int, expectedVersion int) error {
 			return err
 		}
 		if baseVersion.Valid && int(baseVersion.Int64) != currentVersion {
-			return errors.New("оценка изменена после решения жюри: обновите данные и решите заново")
+			var appealVersion int
+			_ = tx.QueryRow(`SELECT version FROM appeal WHERE id = ?`, appealID).Scan(&appealVersion)
+			return &StaleVersionError{
+				Message:        fmt.Sprintf("основание устарело: оценка изменена после решения жюри, актуальная редакция оценки %d; обновите основание в C и решите заново", currentVersion),
+				CurrentVersion: appealVersion,
+			}
 		}
 		if proposedValue > maxPoints {
 			return fmt.Errorf("предложенный балл %d больше максимума тура %d", proposedValue, maxPoints)
@@ -528,8 +564,15 @@ func ConfirmAppeal(db *sql.DB, appealID int, expectedVersion int) error {
 }
 
 func DeleteAppeal(db *sql.DB, appealID int) error {
-	res, err := db.Exec(
-		`DELETE FROM appeal WHERE id = ? AND decision = 'pending' AND workflow_status IN ('new','returned')`,
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.Exec(
+		`UPDATE appeal SET active = 0, workflow_status = 'withdrawn'
+		 WHERE id = ? AND active = 1 AND decision = 'pending' AND workflow_status IN ('new','returned')`,
 		appealID,
 	)
 	if err != nil {
@@ -542,7 +585,10 @@ func DeleteAppeal(db *sql.DB, appealID int) error {
 	if n == 0 {
 		return errors.New("нельзя отозвать: апелляция не найдена или уже рассмотрена")
 	}
-	return nil
+	if err := AddHistory(tx, "участник", "appeal", appealID, "ожидает решения", "отозвана участником"); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func RefreshAppealBase(db *sql.DB, appealID int, expectedVersion int) (int, int, error) {
@@ -559,13 +605,17 @@ func RefreshAppealBase(db *sql.DB, appealID int, expectedVersion int) (int, int,
 	var version int
 	var scoreID int
 	var status string
-	if err := tx.QueryRow(`SELECT version, score_id, workflow_status FROM appeal WHERE id = ?`, appealID).Scan(&version, &scoreID, &status); err != nil {
+	var active bool
+	if err := tx.QueryRow(`SELECT version, score_id, workflow_status, active FROM appeal WHERE id = ?`, appealID).Scan(&version, &scoreID, &status, &active); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, 0, errors.New("апелляция не найдена")
 		}
 		return 0, 0, err
 	}
-	if status != "passed_to_c" {
+	if !active {
+		return 0, 0, errors.New("апелляция отозвана")
+	}
+	if status != "passed_to_c" && status != "decided" {
 		return 0, 0, errors.New("обновить основание можно только у апелляции, переданной в C")
 	}
 
@@ -583,17 +633,31 @@ func RefreshAppealBase(db *sql.DB, appealID int, expectedVersion int) (int, int,
 	}
 
 	newVersion := version + 1
-	if _, err := tx.Exec(
-		`UPDATE appeal SET version = ?, base_score_version = ? WHERE id = ?`,
-		newVersion, curScoreVersion, appealID,
-	); err != nil {
-		return 0, 0, err
-	}
-
-	if err := AddHistory(tx, "член жюри", "appeal", appealID,
-		fmt.Sprintf("версия %d, основание — редакция оценки %d", version, curScoreVersion),
-		fmt.Sprintf("версия %d, основание обновлено на редакцию оценки %d", newVersion, curScoreVersion)); err != nil {
-		return 0, 0, err
+	if status == "decided" {
+		if _, err := tx.Exec(
+			`UPDATE appeal SET version = ?, base_score_version = ?, workflow_status = 'passed_to_c',
+			     decision = 'pending', decided_at = NULL WHERE id = ?`,
+			newVersion, curScoreVersion, appealID,
+		); err != nil {
+			return 0, 0, err
+		}
+		if err := AddHistory(tx, "член жюри", "appeal", appealID,
+			fmt.Sprintf("версия %d, основание — редакция оценки %d, решение устарело", version, curScoreVersion),
+			fmt.Sprintf("версия %d, основание обновлено на редакцию оценки %d, решение аннулировано", newVersion, curScoreVersion)); err != nil {
+			return 0, 0, err
+		}
+	} else {
+		if _, err := tx.Exec(
+			`UPDATE appeal SET version = ?, base_score_version = ? WHERE id = ?`,
+			newVersion, curScoreVersion, appealID,
+		); err != nil {
+			return 0, 0, err
+		}
+		if err := AddHistory(tx, "член жюри", "appeal", appealID,
+			fmt.Sprintf("версия %d, основание — редакция оценки %d", version, curScoreVersion),
+			fmt.Sprintf("версия %d, основание обновлено на редакцию оценки %d", newVersion, curScoreVersion)); err != nil {
+			return 0, 0, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

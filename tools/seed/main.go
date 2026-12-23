@@ -110,7 +110,10 @@ func main() {
 					dec = "accepted"
 				}
 
-				_ = storage.SetAppealDecision(db, int(id), dec, 0, nil, "")
+				_ = storage.SetAppealDecision(db, int(id), dec, 0, []storage.JuryOpinion{
+					{Code: "J1", Verdict: dec},
+					{Code: "J2", Verdict: dec},
+				}, "", "")
 			}
 		}
 	}

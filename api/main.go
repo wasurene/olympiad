@@ -127,6 +127,9 @@ func newHandler(db *sql.DB) http.Handler {
 
 func createParticipantHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		var req CreateParticipant
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
@@ -183,6 +186,9 @@ func getParticipantHandler(db *sql.DB) http.HandlerFunc {
 
 func createRoundHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if !requireChairman(w, r) {
+			return
+		}
 		var req CreateRound
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
@@ -358,7 +364,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Command-Id, X-Profile")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Command-Id, X-Profile, X-Participant-Code")
 		w.Header().Set("Access-Control-Expose-Headers", "X-Command-Replay")
 
 		if r.Method == http.MethodOptions {
@@ -461,6 +467,10 @@ func createAppealHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
 			return
 		}
+		if own := strings.TrimSpace(r.Header.Get("X-Participant-Code")); own == "" || own != req.ParticipantCode {
+			http.Error(w, "участник может действовать только от своего кода", http.StatusForbidden)
+			return
+		}
 
 		p, err := storage.GetParticipantByCode(db, req.ParticipantCode)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -497,6 +507,18 @@ func createAppealHandler(db *sql.DB) http.HandlerFunc {
 func listParticipantAppealsHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		code := r.PathValue("code")
+		p := normalizeProfile(r.Header.Get("X-Profile"))
+		switch p {
+		case ProfileSecretary, ProfileChairman:
+		case ProfileParticipant:
+			if strings.TrimSpace(r.Header.Get("X-Participant-Code")) != code {
+				http.Error(w, "участник может смотреть только свои апелляции", http.StatusForbidden)
+				return
+			}
+		default:
+			http.Error(w, "действие недоступно для профиля "+p, http.StatusForbidden)
+			return
+		}
 		appeals, err := storage.ListAppealsByParticipant(db, code)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -519,6 +541,10 @@ func deleteAppealHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		if !appealOwnedBy(r, db, id) {
+			http.Error(w, "участник может отозвать только свою апелляцию", http.StatusForbidden)
+			return
+		}
 		if err := storage.DeleteAppeal(db, id); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -562,7 +588,7 @@ func setAppealsDecisionHandler(db *sql.DB) http.HandlerFunc {
 		for _, o := range req.Opinions {
 			opinions = append(opinions, storage.JuryOpinion{Code: o.Code, Verdict: o.Verdict})
 		}
-		if err := storage.SetAppealDecision(db, id, req.Decision, req.ExpectedVersion, opinions, req.ChairCode); err != nil {
+		if err := storage.SetAppealDecision(db, id, req.Decision, req.ExpectedVersion, opinions, req.ChairCode, req.Comment); err != nil {
 			writeAppealError(w, err)
 			return
 		}
@@ -671,6 +697,10 @@ func reviseAppealHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "некорректный JSON", http.StatusBadRequest)
 			return
 		}
+		if !appealOwnedBy(r, db, id) {
+			http.Error(w, "участник может исправить только свою апелляцию", http.StatusForbidden)
+			return
+		}
 
 		if err := storage.ReviseAppeal(db, id, req.ProposedValue, req.Reason, req.ExpectedVersion); err != nil {
 			writeAppealError(w, err)
@@ -706,7 +736,7 @@ func getAppealRevisionsHandler(db *sql.DB) http.HandlerFunc {
 
 func confirmAppealHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !requireProfile(w, r, ProfileSecretary, ProfileChairman) {
+		if !requireChairman(w, r) {
 			return
 		}
 		id, err := strconv.Atoi(r.PathValue("id"))
@@ -1041,10 +1071,19 @@ func requireChairman(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
-func requireProfile(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
-	if r.Header.Get("X-Profile") == "" {
-		return true
+func appealOwnedBy(r *http.Request, db *sql.DB, appealID int) bool {
+	own := strings.TrimSpace(r.Header.Get("X-Participant-Code"))
+	if own == "" {
+		return false
 	}
+	code, err := storage.GetAppealOwnerCode(db, appealID)
+	if err != nil || code != own {
+		return false
+	}
+	return true
+}
+
+func requireProfile(w http.ResponseWriter, r *http.Request, allowed ...string) bool {
 	p := normalizeProfile(r.Header.Get("X-Profile"))
 	for _, a := range allowed {
 		if p == a {

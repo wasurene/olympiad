@@ -56,6 +56,23 @@ func SetScore(db *sql.DB, participantID, roundID int, value *int) (int64, error)
 	return id, nil
 }
 
+func GetCurrentScoreID(q queryer, participantID, roundID int) (int, error) {
+	var id int
+	err := q.QueryRow(
+		`SELECT id FROM score
+		 WHERE participant_id = ? AND round_id = ?
+		 ORDER BY version DESC LIMIT 1`,
+		participantID, roundID,
+	).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return id, nil
+}
+
 func GetCurrentScore(db queryer, participantID, roundID int) (*int, int, error) {
 	var value sql.NullInt64
 	var version int

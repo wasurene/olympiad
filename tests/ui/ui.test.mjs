@@ -10,6 +10,7 @@ const P1 = 'TA' + suffix;
 const PB = 'TB' + suffix;
 const PC = 'TC' + suffix;
 const R1 = 'RA' + suffix;
+const CHAIR = { 'X-Profile': 'chairman' };
 
 let failed = 0;
 const results = [];
@@ -25,10 +26,10 @@ function check(name, cond, detail) {
     }
 }
 
-async function api(path, method = 'GET', body) {
+async function api(path, method = 'GET', body, headers = {}) {
     const res = await fetch(API + path, {
         method,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
+        headers: Object.assign(body ? { 'Content-Type': 'application/json' } : {}, headers),
         body: body ? JSON.stringify(body) : undefined,
     });
     const text = await res.text();
@@ -49,9 +50,9 @@ async function fillMissing() {
 
 async function seed() {
     for (const [code, order] of [[P1, 1], [PB, 2], [PC, 3]]) {
-        await api('/api/participant', 'POST', { code, order_num: order });
+        await api('/api/participant', 'POST', { code, order_num: order }, CHAIR);
     }
-    await api('/api/round', 'POST', { code: R1, order_num: 1, max_points: 10 });
+    await api('/api/round', 'POST', { code: R1, order_num: 1, max_points: 10 }, CHAIR);
     await api('/api/score', 'POST', { participant_code: P1, round_code: R1, value: 8 });
     await api('/api/score', 'POST', { participant_code: PB, round_code: R1, value: 5 });
     await api('/api/score', 'POST', { participant_code: PC, round_code: R1, value: 1 });
@@ -62,7 +63,7 @@ async function seed() {
         round_code: R1,
         proposed_value: 9,
         reason: 'не учтено задание',
-    });
+    }, { 'X-Profile': 'participant', 'X-Participant-Code': P1 });
     return appeal.appeal_id;
 }
 

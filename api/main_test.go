@@ -71,13 +71,14 @@ func jsonHdr(extra map[string]string) map[string]string {
 
 func seedBasic(t *testing.T, srv *httptest.Server) {
 	t.Helper()
+	chair := jsonHdr(map[string]string{"X-Profile": "chairman"})
 	for i, c := range []string{"U1", "U2", "U3"} {
-		code, body := request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, jsonHdr(nil))
+		code, body := request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, chair)
 		if code != 201 {
 			t.Fatalf("participant %s: %d %s", c, code, body)
 		}
 	}
-	code, body := request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, jsonHdr(nil))
+	code, body := request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, chair)
 	if code != 201 {
 		t.Fatalf("round: %d %s", code, body)
 	}
@@ -103,9 +104,13 @@ func publish(t *testing.T, srv *httptest.Server) string {
 
 func createAppeal(t *testing.T, srv *httptest.Server, p string, proposed int, hdr map[string]string) int {
 	t.Helper()
+	h := map[string]string{"X-Profile": "participant", "X-Participant-Code": p}
+	for k, v := range hdr {
+		h[k] = v
+	}
 	code, body := request(t, srv, "POST", "/api/appeal", map[string]any{
 		"participant_code": p, "round_code": "R1", "proposed_value": proposed, "reason": "не учтено задание",
-	}, jsonHdr(hdr))
+	}, jsonHdr(h))
 	if code != 201 {
 		t.Fatalf("appeal: %d %s", code, body)
 	}
@@ -277,7 +282,7 @@ func TestCommandReplayAndConflict(t *testing.T) {
 
 	code, body := request(t, srv, "POST", "/api/appeal", map[string]any{
 		"participant_code": "U1", "round_code": "R1", "proposed_value": 10, "reason": "не учтено задание",
-	}, jsonHdr(map[string]string{"X-Command-Id": "cmd-1"}))
+	}, jsonHdr(map[string]string{"X-Profile": "participant", "X-Participant-Code": "U1", "X-Command-Id": "cmd-1"}))
 	if code != 201 {
 		t.Fatalf("повтор команды: %d %s", code, body)
 	}
@@ -296,7 +301,7 @@ func TestCommandReplayAndConflict(t *testing.T) {
 
 	code, _ = request(t, srv, "POST", "/api/appeal", map[string]any{
 		"participant_code": "U1", "round_code": "R1", "proposed_value": 9, "reason": "другое основание",
-	}, jsonHdr(map[string]string{"X-Command-Id": "cmd-1"}))
+	}, jsonHdr(map[string]string{"X-Profile": "participant", "X-Participant-Code": "U1", "X-Command-Id": "cmd-1"}))
 	if code != 409 {
 		t.Fatalf("тот же код с другими данными должен дать 409, дал %d", code)
 	}
@@ -319,26 +324,29 @@ func TestStaleVersionRejected(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("передача с верной версией: %d %s", code, body)
 	}
-	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 99}, jsonHdr(nil))
+	twoAccepted := []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "accepted"}}
+	twoRejected := []map[string]string{{"code": "J1", "verdict": "rejected"}, {"code": "J2", "verdict": "rejected"}}
+
+	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 99, "opinions": twoAccepted}, jsonHdr(map[string]string{"X-Profile": "member"}))
 	if code != 409 {
 		t.Fatalf("устаревшая версия при решении: %d", code)
 	}
-	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 1}, jsonHdr(nil))
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 1, "opinions": twoAccepted}, jsonHdr(map[string]string{"X-Profile": "member"}))
 	if code != 200 {
 		t.Fatalf("решение: %d %s", code, body)
 	}
-	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "rejected", "expected_version": 1}, jsonHdr(nil))
+	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "rejected", "expected_version": 1, "opinions": twoRejected}, jsonHdr(map[string]string{"X-Profile": "member"}))
 	if code != 400 {
 		t.Fatalf("повторное решение должно отклоняться: %d", code)
 	}
-	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(nil))
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
 	if code != 200 {
 		t.Fatalf("подтверждение: %d %s", code, body)
 	}
 	if totalOf(t, srv, "U1") != 9 {
 		t.Fatalf("после подтверждения балл U1 = %d, ожидали 9", totalOf(t, srv, "U1"))
 	}
-	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(nil))
+	code, _ = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
 	if code != 400 {
 		t.Fatalf("повторное подтверждение должно отклоняться: %d", code)
 	}
@@ -356,7 +364,10 @@ func TestStaleScoreVersionAtDecision(t *testing.T) {
 
 	setScore(t, srv, "U1", 7)
 
-	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 1}, jsonHdr(nil))
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions": []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "accepted"}},
+	}, jsonHdr(map[string]string{"X-Profile": "member"}))
 	if code != 409 || !strings.Contains(body, "основание устарело") {
 		t.Fatalf("решение по изменённой оценке: %d %s", code, body)
 	}
@@ -400,10 +411,11 @@ func TestRollbackOnFailureInsideImport(t *testing.T) {
 
 func TestQuotaBorderIncluded(t *testing.T) {
 	_, srv := newTestServer(t)
+	chair := jsonHdr(map[string]string{"X-Profile": "chairman"})
 	for i, c := range []string{"U1", "U2", "U3", "U4"} {
-		request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, jsonHdr(nil))
+		request(t, srv, "POST", "/api/participant", map[string]any{"code": c, "order_num": i + 1}, chair)
 	}
-	request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, jsonHdr(nil))
+	request(t, srv, "POST", "/api/round", map[string]any{"code": "R1", "order_num": 1, "max_points": 10}, chair)
 	for p, v := range map[string]int{"U1": 10, "U2": 9, "U3": 9, "U4": 7} {
 		setScore(t, srv, p, v)
 	}
@@ -445,8 +457,11 @@ func TestRejectedAppealDoesNotChangeProtocol(t *testing.T) {
 
 	id := createAppeal(t, srv, "U1", 10, nil)
 	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/review", map[string]any{"action": "pass", "expected_version": 1}, jsonHdr(nil))
-	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "rejected", "expected_version": 1}, jsonHdr(nil))
-	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(nil))
+	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "rejected", "expected_version": 1,
+		"opinions": []map[string]string{{"code": "J1", "verdict": "rejected"}, {"code": "J2", "verdict": "rejected"}},
+	}, jsonHdr(map[string]string{"X-Profile": "member"}))
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
 	if code != 200 {
 		t.Fatalf("подтверждение отклонённой: %d %s", code, body)
 	}
@@ -490,7 +505,7 @@ func TestFinalistsApplyTwiceRejected(t *testing.T) {
 func TestImportRoundFilter(t *testing.T) {
 	_, srv := newTestServer(t)
 	seedBasic(t, srv)
-	code, body := request(t, srv, "POST", "/api/round", map[string]any{"code": "R2", "order_num": 2, "max_points": 10}, jsonHdr(nil))
+	code, body := request(t, srv, "POST", "/api/round", map[string]any{"code": "R2", "order_num": 2, "max_points": 10}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
 	if code != 201 {
 		t.Fatalf("round R2: %d %s", code, body)
 	}
@@ -599,5 +614,184 @@ func TestCompareFinalistSets(t *testing.T) {
 	}
 	if !hasAdded || !hasRemoved {
 		t.Fatalf("ожидали вошёл U3 и выбыл U2: %s", body)
+	}
+}
+
+
+func TestWithdrawAfterReviseSoftDeletes(t *testing.T) {
+	db, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	id := createAppeal(t, srv, "U1", 9, nil)
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/review", map[string]any{"action": "return", "reason": "уточните основание"}, jsonHdr(nil))
+	if code != 200 {
+		t.Fatalf("возврат: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/revise", map[string]any{
+		"proposed_value": 10, "reason": "исправлено", "expected_version": 1,
+	}, jsonHdr(map[string]string{"X-Profile": "participant", "X-Participant-Code": "U1"}))
+	if code != 200 {
+		t.Fatalf("исправление: %d %s", code, body)
+	}
+	code, body = request(t, srv, "DELETE", "/api/appeal/"+itoa(id), nil, map[string]string{"X-Profile": "participant", "X-Participant-Code": "U1"})
+	if code != 204 {
+		t.Fatalf("отзыв после исправления: %d %s", code, body)
+	}
+	var active int
+	var status string
+	db.QueryRow(`SELECT active, workflow_status FROM appeal WHERE id = ?`, id).Scan(&active, &status)
+	if active != 0 || status != "withdrawn" {
+		t.Fatalf("ожидали soft-delete: active=%d status=%s", active, status)
+	}
+	var revCount int
+	db.QueryRow(`SELECT COUNT(*) FROM appeal_revision WHERE appeal_id = ?`, id).Scan(&revCount)
+	if revCount != 1 {
+		t.Fatalf("редакция должна сохраниться, их %d", revCount)
+	}
+	_, all := request(t, srv, "GET", "/api/appeals", nil, nil)
+	if strings.Contains(all, `"id":`+itoa(id)+`,`) {
+		t.Fatalf("отозванная апелляция не должна попадать в список C: %s", all)
+	}
+	_, own := request(t, srv, "GET", "/api/participant/U1/appeals", nil, nil)
+	if !strings.Contains(own, "withdrawn") {
+		t.Fatalf("в истории участника должна остаться отозванная заявка: %s", own)
+	}
+	id2 := createAppeal(t, srv, "U1", 9, nil)
+	if id2 == id {
+		t.Fatal("новая заявка должна получить новый id")
+	}
+}
+
+func TestConfirmAfterScoreChangedRecovers(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	setScore(t, srv, "U2", 5)
+	setScore(t, srv, "U3", 1)
+	publish(t, srv)
+	id := createAppeal(t, srv, "U1", 10, nil)
+	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/review", map[string]any{"action": "pass", "expected_version": 1}, jsonHdr(nil))
+	member := jsonHdr(map[string]string{"X-Profile": "member"})
+	opinions := []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "accepted"}}
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 1, "opinions": opinions}, member)
+	if code != 200 {
+		t.Fatalf("решение: %d %s", code, body)
+	}
+
+	setScore(t, srv, "U1", 7)
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 1}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
+	if code != 409 || !strings.Contains(body, "основание устарело") || !strings.Contains(body, "current_version") {
+		t.Fatalf("подтверждение по устаревшему основанию: %d %s", code, body)
+	}
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/refresh-base", map[string]any{"expected_version": 1}, member)
+	if code != 200 {
+		t.Fatalf("обновление основания из decided: %d %s", code, body)
+	}
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 2, "opinions": opinions}, member)
+	if code != 200 {
+		t.Fatalf("повторное решение: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/confirm", map[string]any{"expected_version": 2}, jsonHdr(map[string]string{"X-Profile": "chairman"}))
+	if code != 200 {
+		t.Fatalf("подтверждение после обновления: %d %s", code, body)
+	}
+	if total := totalOf(t, srv, "U1"); total != 10 {
+		t.Fatalf("после применения U1 = %d, ожидали 10", total)
+	}
+}
+
+func TestSecondOpenAppealAfterScoreRevisionRejected(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	createAppeal(t, srv, "U1", 9, nil)
+	setScore(t, srv, "U1", 7)
+	code, body := request(t, srv, "POST", "/api/appeal", map[string]any{
+		"participant_code": "U1", "round_code": "R1", "proposed_value": 10, "reason": "вторая",
+	}, jsonHdr(map[string]string{"X-Profile": "participant", "X-Participant-Code": "U1"}))
+	if code != 400 || !strings.Contains(body, "открытая апелляция") {
+		t.Fatalf("вторая открытая заявка на ту же пару должна отклоняться: %d %s", code, body)
+	}
+}
+
+func TestImportRepeatReturnsExistingScoreID(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	valid := "person;round;points\nU1;R1;8\nU2;R1;10\n"
+	chair := map[string]string{"Content-Type": "text/csv", "X-Profile": "chairman", "X-Command-Id": "rep-1"}
+	code, body := request(t, srv, "POST", "/api/import/scores?filename=input.csv", []byte(valid), chair)
+	if code != 200 {
+		t.Fatalf("импорт: %d %s", code, body)
+	}
+	parseFirst := func(s string) int {
+		i := strings.Index(s, `"score_id":`)
+		if i < 0 {
+			return 0
+		}
+		j := i + len(`"score_id":`)
+		n := 0
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			n = n*10 + int(s[j]-'0')
+			j++
+		}
+		return n
+	}
+	firstFromImport := parseFirst(body)
+	_, preview := request(t, srv, "POST", "/api/import/scores/preview?filename=input.csv", []byte(valid), map[string]string{"Content-Type": "text/csv"})
+	if !strings.Contains(preview, `"status":"unchanged"`) || !strings.Contains(preview, `"score_id":`) || !strings.Contains(preview, "запись #") {
+		t.Fatalf("предпросмотр повтора должен содержать id существующей записи: %s", preview)
+	}
+	firstFromPreview := parseFirst(preview)
+	if firstFromImport == 0 || firstFromImport != firstFromPreview {
+		t.Fatalf("score_id повтора (%d) должен совпасть с id импорта (%d)", firstFromPreview, firstFromImport)
+	}
+
+	chair["X-Command-Id"] = "rep-2"
+	code, body = request(t, srv, "POST", "/api/import/scores?filename=input.csv", []byte(valid), chair)
+	if code != 400 || !strings.Contains(body, "все строки уже сохранены") || strings.Contains(body, `"error":"импорт отклонён"`) {
+		t.Fatalf("повторный импорт: %d %s", code, body)
+	}
+	if totalOf(t, srv, "U1") != 8 {
+		t.Fatal("повтор импорта изменил данные")
+	}
+}
+
+func TestDecisionRequiresTwoOpinionsAndStoresComment(t *testing.T) {
+	_, srv := newTestServer(t)
+	seedBasic(t, srv)
+	setScore(t, srv, "U1", 8)
+	setScore(t, srv, "U2", 5)
+	setScore(t, srv, "U3", 1)
+	publish(t, srv)
+	id := createAppeal(t, srv, "U1", 9, nil)
+	request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/review", map[string]any{"action": "pass", "expected_version": 1}, jsonHdr(nil))
+	member := jsonHdr(map[string]string{"X-Profile": "member"})
+
+	code, body := request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{"decision": "accepted", "expected_version": 1}, member)
+	if code != 400 || !strings.Contains(body, "двух членов жюри") {
+		t.Fatalf("решение без заключений должно отклоняться: %d %s", code, body)
+	}
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions": []map[string]string{{"code": "J1", "verdict": "accepted"}},
+	}, member)
+	if code != 400 {
+		t.Fatalf("одно заключение должно отклоняться: %d %s", code, body)
+	}
+
+	code, body = request(t, srv, "POST", "/api/appeal/"+itoa(id)+"/decision", map[string]any{
+		"decision": "accepted", "expected_version": 1,
+		"opinions":   []map[string]string{{"code": "J1", "verdict": "accepted"}, {"code": "J2", "verdict": "rejected"}},
+		"chair_code": "CH1", "comment": "пояснение председателя",
+	}, member)
+	if code != 200 {
+		t.Fatalf("решение с итогом председателя: %d %s", code, body)
+	}
+	_, all := request(t, srv, "GET", "/api/appeals", nil, nil)
+	if !strings.Contains(all, `"chair_comment":"пояснение председателя"`) {
+		t.Fatalf("пояснение председателя не сохранено: %s", all)
 	}
 }

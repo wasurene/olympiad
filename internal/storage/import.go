@@ -187,11 +187,19 @@ func PreviewImport(q queryer, filename string, data []byte, roundFilter string) 
 			continue
 		}
 		if cur != nil {
+			existingID, err := GetCurrentScoreID(q, participantID, roundID)
+			if err != nil {
+				row.Status, row.Message = "error", "сбой БД: "+err.Error()
+				p.Rows = append(p.Rows, row)
+				continue
+			}
 			if *cur == points {
-				row.Status, row.Message = "unchanged", fmt.Sprintf("балл %d уже сохранён", points)
+				row.Status = "unchanged"
+				row.ScoreID = int64(existingID)
+				row.Message = fmt.Sprintf("балл %d уже сохранён (запись #%d)", points, existingID)
 			} else {
-				row.Status, row.Field, row.Message = "error", "points",
-					fmt.Sprintf("конфликт: по ключу %s/%s уже есть балл %d", rec[0], rec[1], *cur)
+				row.Status, row.Field = "error", "points"
+				row.Message = fmt.Sprintf("конфликт: по ключу %s/%s уже есть балл %d (запись #%d)", rec[0], rec[1], *cur, existingID)
 			}
 		} else {
 			row.Status = "new"
@@ -227,6 +235,8 @@ func PreviewImport(q queryer, filename string, data []byte, roundFilter string) 
 				break
 			}
 		}
+	} else if p.Accepted == 0 && p.Skipped > 0 {
+		p.Reason = fmt.Sprintf("все строки уже сохранены в базе (пропущено: %d), дубли не созданы", p.Skipped)
 	}
 	return p
 }

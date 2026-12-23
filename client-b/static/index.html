@@ -270,6 +270,10 @@
             <select id="b1round">
                 <option value="">все туры</option>
             </select>
+            <label for="b1version">Редакция</label>
+            <select id="b1version" disabled>
+                <option value="">все</option>
+            </select>
             <label for="b1code">Участник</label>
             <input id="b1code" placeholder="U1">
             <label><input type="checkbox" id="b1missing"> только с пропусками</label>
@@ -521,6 +525,7 @@
                     }));
                 }
                 page = 1;
+                updateVersionOptions();
                 renderTable();
             } catch (e) {
                 $('b1table').innerHTML = `<tr><td class="err">Ошибка: ${esc(e.message)}</td></tr>`;
@@ -529,16 +534,48 @@
             }
         }
 
+        function updateVersionOptions() {
+            const sel = $('b1version');
+            const round = $('b1round').value;
+            if (!round) {
+                sel.innerHTML = '<option value="">все</option>';
+                sel.value = '';
+                sel.disabled = true;
+                return;
+            }
+            const cur = sel.value;
+            const versions = new Set();
+            let hasMissing = false;
+            for (const p of participants) {
+                const s = roundScores[p.code];
+                if (!s || s.value === null) { hasMissing = true; continue; }
+                versions.add(String(s.version));
+            }
+            const sorted = [...versions].sort((a, b) => Number(a) - Number(b));
+            let opts = '<option value="">все</option>';
+            for (const v of sorted) opts += `<option value="${esc(v)}">редакция ${esc(v)}</option>`;
+            if (hasMissing) opts += '<option value="none">не внесено</option>';
+            sel.innerHTML = opts;
+            sel.disabled = false;
+            sel.value = [...sel.options].some(o => o.value === cur) ? cur : '';
+        }
+
         function filtered() {
             const code = $('b1code').value.trim().toLowerCase();
             const onlyMissing = $('b1missing').checked;
             const round = $('b1round').value;
+            const version = $('b1version').value;
             const list = participants.filter(p => {
                 if (code && !p.code.toLowerCase().includes(code)) return false;
                 if (onlyMissing && p.missing.length === 0) return false;
                 if (round) {
                     const s = roundScores[p.code];
                     if (onlyMissing && s && s.value !== null) return false;
+                    if (version === 'none') {
+                        if (s && s.value !== null) return false;
+                    } else if (version) {
+                        if (!s || s.value === null || String(s.version) !== version) return false;
+                    }
                 }
                 return true;
             });
@@ -598,11 +635,13 @@
         $('b1dir').onchange = renderTable;
         $('b1page').onchange = () => { page = 1; renderTable(); };
         $('b1round').onchange = loadTable;
+        $('b1version').onchange = () => { page = 1; renderTable(); };
         $('b1refresh').onclick = loadTable;
         $('b1prev').onclick = () => { if (page > 1) { page--; renderTable(); } };
         $('b1next').onclick = () => { const size = Number($('b1page').value); if (page < Math.ceil(filtered().length / size)) { page++; renderTable(); } };
         $('b1reset').onclick = () => {
             $('b1round').value = '';
+            $('b1version').value = '';
             $('b1code').value = '';
             $('b1missing').checked = false;
             $('b1sort').value = 'place';
@@ -646,7 +685,7 @@
 
         async function loadParticipantAppeals(code) {
             let appeals = [];
-            try { appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals'); } catch { }
+            try { appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals', { headers: headers() }); } catch { }
             const box = $('b2appeals');
             box.innerHTML = '';
             if (appeals.length === 0) {
@@ -870,8 +909,10 @@
                 });
                 const data = await res.json();
                 if (!res.ok) {
-                    renderImport(data.preview || { filename: importFileName, rows: [], can_apply: false, reason: data.error });
-                    msg('Импорт отклонён: ' + (data.error || res.statusText), false);
+                    const reason = (data.error || res.statusText || 'отказ').replace(/^импорт отклонён:?\s*/i, '');
+                    const text = reason && reason.toLowerCase() !== 'импорт отклонён' ? reason : 'файл не принят';
+                    renderImport(data.preview || { filename: importFileName, rows: [], can_apply: false, reason: text });
+                    msg('Импорт отклонён: ' + text, false);
                     return;
                 }
                 renderImport(data);

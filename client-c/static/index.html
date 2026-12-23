@@ -466,12 +466,13 @@
             $('c1pageinfo').textContent = ` стр. ${c1Page} из ${pages} (найдено: ${all.length}) `;
 
             const table = $('c1table');
-            const parts = ['<tr><th>Дело</th><th>Тур</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + all.length + '</th></tr>'];
+            const parts = ['<tr><th>Работа</th><th>Дело</th><th>Тур</th><th>Исходный балл</th><th>Предложено</th><th>Запрос</th><th>Версия</th><th>Статус</th><th>Решение</th><th>Совпадений: ' + all.length + '</th></tr>'];
             if (all.length === 0) {
-                parts.push('<tr><td colspan="7" class="muted">Нет записей: измените отбор</td></tr>');
+                parts.push('<tr><td colspan="10" class="muted">Нет записей: измените отбор</td></tr>');
             }
             for (const a of list) {
-                parts.push(`<tr><td>${esc(a.case_id)}</td><td>${esc(a.round_code)}</td><td>${esc(a.request)}</td><td>${esc(a.version)}</td><td>${esc(a.workflow_status)}</td><td>${esc(a.decision)}</td><td><button data-open="${esc(a.id)}">Открыть</button></td></tr>`);
+                const curVal = a.current_value === null || a.current_value === undefined ? '—' : a.current_value;
+                parts.push(`<tr><td>${esc(a.work_code || '—')}</td><td>${esc(a.case_id)}</td><td>${esc(a.round_code)}</td><td>${esc(curVal)}</td><td>${esc(a.proposed_value)}</td><td>${esc(a.request)}</td><td>${esc(a.version)}</td><td>${esc(a.workflow_status)}</td><td>${esc(a.decision)}</td><td><button data-open="${esc(a.id)}">Открыть</button></td></tr>`);
             }
             table.innerHTML = parts.join('');
             table.querySelectorAll('button[data-open]').forEach(btn => {
@@ -522,7 +523,8 @@
                 opinionsText = ` · заключения: ${esc(a.jury1_code || '—')} ${esc(a.jury1_verdict || '')}, ${esc(a.jury2_code || '—')} ${esc(a.jury2_verdict || '')}` +
                     (a.chair_code ? ` · председатель: ${esc(a.chair_code)}` : '');
             }
-            $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · тур ${esc(a.round_code)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}${opinionsText}`;
+            const curVal = a.current_value === null || a.current_value === undefined ? '—' : a.current_value;
+            $('c2case').innerHTML = `<b>Дело ${esc(a.case_id)}</b> · работа ${esc(a.work_code || '—')} · тур ${esc(a.round_code)} · исходный балл ${esc(curVal)} · предложено ${esc(a.proposed_value)} · запрос: ${esc(a.request)} · основание: ${esc(a.justification)} · версия ${esc(a.version)} · статус ${esc(a.workflow_status)} · решение ${esc(a.decision)}${opinionsText}`;
 
             const saved = JSON.parse(localStorage.getItem(c2key()) || '{}');
             Object.entries(saved).forEach(([k, v]) => { if ($(k)) $(k).value = v; });
@@ -535,6 +537,9 @@
             if (a.workflow_status !== 'passed_to_c' || a.decision !== 'pending') {
                 $('c2result').className = 'panel muted';
                 $('c2result').textContent = 'Дело не ожидает решения жюри: ' + a.workflow_status + ' / ' + a.decision;
+            }
+            if (a.workflow_status === 'decided') {
+                $('c2basePanel').hidden = false;
             }
         }
 

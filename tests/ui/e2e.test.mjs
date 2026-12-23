@@ -12,6 +12,7 @@ const PB = 'EB' + suffix;
 const PC = 'EC' + suffix;
 const R1 = 'ER' + suffix;
 const R2 = 'ES' + suffix;
+const CHAIR = { 'X-Profile': 'chairman' };
 
 let failed = 0;
 const results = [];
@@ -47,13 +48,13 @@ async function fillMissing() {
 
 async function seedDataset(score1 = 8) {
     for (const [code, order] of [[P1, 1], [PB, 2], [PC, 3]]) {
-        await api('/api/participant', 'POST', { code, order_num: order });
+        await api('/api/participant', 'POST', { code, order_num: order }, CHAIR);
     }
-    await api('/api/round', 'POST', { code: R1, order_num: 1, max_points: 10 });
+    await api('/api/round', 'POST', { code: R1, order_num: 1, max_points: 10 }, CHAIR);
     await api('/api/score', 'POST', { participant_code: P1, round_code: R1, value: score1 });
     await api('/api/score', 'POST', { participant_code: PB, round_code: R1, value: 5 });
     await api('/api/score', 'POST', { participant_code: PC, round_code: R1, value: 1 });
-    await api('/api/round', 'POST', { code: R2, order_num: 2, max_points: 10 });
+    await api('/api/round', 'POST', { code: R2, order_num: 2, max_points: 10 }, CHAIR);
     await fillMissing();
     await api('/api/protocol/publish', 'POST');
 }
@@ -124,6 +125,7 @@ async function run() {
 
         await pb.click('#b2load');
         await pb.waitForFunction(() => (document.querySelector('#b2appeals')?.textContent || '').includes('Подтвердить итог'));
+        await pb.selectOption('#profile', 'председатель жюри');
         await pb.click('text=Подтвердить итог');
         await pb.waitForFunction(() => (document.querySelector('#msg')?.textContent || '').includes('Итог подтверждён'));
 
@@ -187,6 +189,12 @@ async function run() {
                 draftsAfterReload.includes('черновик один') && draftsAfterReload.includes('черновик два') &&
                 offlineMsg.includes('не отправлено') && after === before + 2,
                 `offline="${offlineMsg}" before=${before} after=${after}`);
+            // отзываем открытые заявки П-08, чтобы следующая проверка Ф-25 на P1/R1 не конфликтовала с Ф-10
+            for (const a of await api('/api/participant/' + P1 + '/appeals')) {
+                if (a.workflow_status === 'new') {
+                    await api('/api/appeal/' + a.id, 'DELETE', undefined, { 'X-Profile': 'participant', 'X-Participant-Code': P1 });
+                }
+            }
             await page.close();
         }
     }
@@ -241,7 +249,7 @@ async function run() {
     {
         const id = await api('/api/appeal', 'POST', {
             participant_code: P1, round_code: R1, proposed_value: 10, reason: 'не учтено задание',
-        }).then(r => r.appeal_id);
+        }, { 'X-Profile': 'participant', 'X-Participant-Code': P1 }).then(r => r.appeal_id);
         const appealRow = (await api('/api/appeals')).find(a => a.id === id);
         await api('/api/appeal/' + id + '/review', 'POST', { action: 'pass', expected_version: appealRow.version });
 
@@ -281,6 +289,7 @@ async function run() {
         await pb.fill('#b2code', P1);
         await pb.click('#b2load');
         await pb.waitForFunction(() => (document.querySelector('#b2appeals')?.textContent || '').includes('Подтвердить итог'));
+        await pb.selectOption('#profile', 'председатель жюри');
         await pb.click('text=Подтвердить итог');
         await pb.waitForFunction(() => (document.querySelector('#msg')?.textContent || '').includes('Итог подтверждён'));
 

@@ -559,7 +559,7 @@
             try {
                 const res = await api('/api/appeal', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Command-Id': d.commandId },
+                    headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Participant-Code': code, 'X-Command-Id': d.commandId },
                     body: JSON.stringify({
                         participant_code: code,
                         round_code: d.round,
@@ -587,7 +587,9 @@
         async function loadAppeals() {
             if (!code) return;
             try {
-                appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals');
+                appeals = await api('/api/participant/' + encodeURIComponent(code) + '/appeals', {
+                    headers: { 'X-Profile': 'participant', 'X-Participant-Code': code },
+                });
                 renderAppeals();
                 renderProtocol();
             } catch (e) {
@@ -658,7 +660,7 @@
             try {
                 await api('/api/appeal/' + id, {
                     method: 'DELETE',
-                    headers: { 'X-Profile': 'participant', 'X-Command-Id': uuid() },
+                    headers: { 'X-Profile': 'participant', 'X-Participant-Code': code, 'X-Command-Id': uuid() },
                 });
                 msg('Апелляция отозвана', true);
                 loadAppeals();
@@ -692,7 +694,7 @@
                 try {
                     await api('/api/appeal/' + a.id + '/revise', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Command-Id': localStorage.getItem(cmdKey) },
+                        headers: { 'Content-Type': 'application/json', 'X-Profile': 'participant', 'X-Participant-Code': code, 'X-Command-Id': localStorage.getItem(cmdKey) },
                         body: JSON.stringify({ proposed_value: Number(proposed), reason, expected_version: a.version }),
                     });
                     localStorage.removeItem(cmdKey);
